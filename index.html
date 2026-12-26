@@ -123,7 +123,7 @@ const ADMIN_EMAIL='mohamedalaanm1@gmail.com'; // حساب المطور في Supa
 const $=s=>document.querySelector(s),app=$('#app');
 let P,W,S={},booted=false;
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const egp=p=>(p*0.0001).toFixed(2);/* 10000 pts = $1 */
+const egp=p=>(p*0.00015).toFixed(2);/* ~6667 pts = $1 */
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2800)};
 const ok=({data,error})=>{if(error)throw new Error(error.message);return data};
 const run=async f=>{try{return await f()}catch(e){toast('خطأ: '+e.message)}};
