@@ -5,7 +5,7 @@
 <script>(function(s){s.dataset.zone='12556398',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>
 <script>(function(s){s.dataset.zone='12563428',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>
 <meta charset="utf-8">
-<title>كسّيب</title>
+<title>كسّيب | مهام يومية واكسب نقاط</title>
 <meta name="claude:search" content="تطبيق ألعاب ومكافآت عربي مرتبط بـ Supabase: لعبة مستويات، عجلة حظ يومية، محفظة نقاط وسحب، دعوة أصدقاء، ولوحة مطور سرية.">
 
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -35,7 +35,7 @@ input,select{width:100%;padding:12px;border-radius:12px;border:1px solid var(--l
 #arena{position:relative;height:320px;border-radius:16px;background:var(--bg);border:2px dashed var(--ln);overflow:hidden;touch-action:manipulation}
 .tg{position:absolute;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffd35c,#ff8a00);border:0;padding:0;animation:pop .15s}
 @keyframes pop{from{transform:scale(.3)}to{transform:scale(1)}}
-.bar{height:8px;background:var(--ln);border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc);width:0}
+.bar{height:8px;background:var(--ln);border-radius:9px;overflow:hidden}.bar i,.bar u{display:block;height:100%;background:var(--acc);width:0}
 #wheelBox{position:relative;width:260px;height:260px;margin:14px auto}
 #wheel{width:100%;height:100%;border-radius:50%;border:6px solid var(--card);box-shadow:0 0 0 3px var(--pri);position:relative;transition:transform 4s cubic-bezier(.12,.7,.1,1)}
 #wheel b{position:absolute;left:50%;top:50%;width:30px;margin-left:-15px;text-align:center;color:#fff;font-size:20px}
@@ -154,7 +154,7 @@ function head(back){drawNav();return '<div class="row" style="justify-content:sp
 let taps=0,tapT;
 function bindLogo(){const l=$('#logo');if(l)l.onclick=()=>{taps++;clearTimeout(tapT);tapT=setTimeout(()=>taps=0,3000);if(taps>=10){taps=0;adminLogin()}}}
 function login(){
- app.innerHTML=head(0)+'<div class="card" style="margin-top:40px;text-align:center"><h2>العب، اجمع النقاط، واسحب أرباحك</h2><p class="mut">سجّل دخولك لحفظ رصيدك وتقدّمك</p><input id="rf" placeholder="رمز دعوة (اختياري)" value="'+esc(localStorage.getItem('hamo_ref')||'')+'"><button class="btn g" onclick="google()">المتابعة باستخدام Google</button></div>';bindLogo()}
+ app.innerHTML=head(0)+'<div class="card" style="margin-top:40px;text-align:center"><h2>خلّص مهام يومية، اجمع النقاط، واسحب أرباحك</h2><p class="mut">سجّل دخولك لحفظ رصيدك وتقدّمك</p><input id="rf" placeholder="رمز دعوة (اختياري)" value="'+esc(localStorage.getItem('hamo_ref')||'')+'"><button class="btn g" onclick="google()">المتابعة باستخدام Google</button></div>';bindLogo()}
 async function google(){
  const r=$('#rf').value.trim().toUpperCase();if(r)localStorage.setItem('hamo_ref',r);
  await run(async()=>{
@@ -169,8 +169,8 @@ async function home(){
  await run(loadAll);
  app.innerHTML=head(0)+'<div class="row card"><div class="av" style="background-image:url(\''+esc(P.avatar||'')+'\')">'+(P.avatar?'':esc((P.name||'?')[0]))+'</div><div style="flex:1"><b>'+esc(P.name)+'</b><div class="mut">'+esc(P.email)+'<br>ID: <b>'+P.short_id+'</b></div></div><button class="btn o s" onclick="logout()">خروج</button></div>'+
   '<div class="wal"><small>رصيدك المتاح</small><div class="amt">$'+egp(W.points)+'</div><small>'+W.points+' نقطة</small><div class="wa"><button onclick="wallet()">💰 سحب</button><button onclick="hist()">🧾 السجل</button></div></div>'+
- '<div class="duo"><button class="play" onclick="game(5)">🎮<b>العب واكسب</b><small>ضد البوت</small></button><button class="play alt" onclick="xoFriend()">👥<b>مع صاحبك</b><small>تسلية</small></button></div>'+
- '<div class="list"><button class="row2" onclick="wheel()"><span class="ib">🎡</span><span><b>عجلة الحظ</b><small>جرّب حظك</small></span></button><button class="row2" onclick="tasks()"><span class="ib">✅</span><span><b>مهام النهارده</b><small>خلّص واستلم</small></span></button><button class="row2" onclick="contests()"><span class="ib">🏆</span><span><b>المسابقات</b><small>نافس واكسب</small></span></button><button class="row2" onclick="invite()"><span class="ib">🎁</span><span><b>ادعي أصحابك</b><small>برمز الدعوة</small></span></button><button class="row2" onclick="offers()"><span class="ib">💵</span><span><b>العروض</b><small>قريباً</small></span></button><button class="row2" onclick="chat()"><span class="ib">💬</span><span><b>خدمة العملاء</b><small>كلّمنا</small></span></button></div><div class="row" style="justify-content:center;margin-top:14px">'+['ocean','purple','sunset','emerald'].map(c=>'<button class="dot" data-c="'+c+'" onclick="setTheme(\''+c+'\')"></button>').join('')+'</div>';bindLogo()}
+ '<div class="duo"><button class="play" onclick="game(5)">🎮<b>مهام وألعاب</b><small>ضد البوت</small></button><button class="play alt" onclick="xoFriend()">👥<b>مع صاحبك</b><small>تسلية</small></button></div>'+
+ '<div class="list"><button class="row2" onclick="tasks()"><span class="ib">✅</span><span><b>مهام النهارده اليومية</b><small>خلّص مهامك واكسب نقاط</small></span></button><button class="row2" onclick="wheel()"><span class="ib">🎡</span><span><b>عجلة الحظ</b><small>جرّب حظك</small></span></button><button class="row2" onclick="contests()"><span class="ib">🏆</span><span><b>المسابقات</b><small>نافس واكسب</small></span></button><button class="row2" onclick="invite()"><span class="ib">🎁</span><span><b>ادعي أصحابك</b><small>برمز الدعوة</small></span></button><button class="row2" onclick="offers()"><span class="ib">💵</span><span><b>العروض</b><small>قريباً</small></span></button><button class="row2" onclick="chat()"><span class="ib">💬</span><span><b>خدمة العملاء</b><small>كلّمنا</small></span></button></div><div class="row" style="justify-content:center;margin-top:14px">'+['ocean','purple','sunset','emerald'].map(c=>'<button class="dot" data-c="'+c+'" onclick="setTheme(\''+c+'\')"></button>').join('')+'</div>';bindLogo()}
 
 /* ===== الألعاب (الخادم يحدد القواعد والنتيجة) ===== */
 let GAMES=[],G;
@@ -538,7 +538,7 @@ document.documentElement.dataset.c=localStorage.getItem('hamo_c')||'ocean';
 function setTheme(c){localStorage.setItem('hamo_c',c);document.documentElement.dataset.c=c;toast('تم تغيير اللون')}
 ['home','games','contests','wallet','notifs'].forEach(n=>{const o=window[n];window[n]=function(...a){CUR=n;drawNav();return o.apply(this,a)}});
 
-booted=true;boot();
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{})}booted=true;boot();
 </script>
 <p style="text-align:center;padding-bottom:90px"><a href="privacy.html" style="color:#fde68a">سياسة الخصوصية والشروط</a></p>
 <script>
