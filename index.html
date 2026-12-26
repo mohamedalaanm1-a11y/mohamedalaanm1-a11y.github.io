@@ -154,7 +154,7 @@ function head(back){drawNav();return '<div class="row" style="justify-content:sp
 let taps=0,tapT;
 function bindLogo(){const l=$('#logo');if(l)l.onclick=()=>{taps++;clearTimeout(tapT);tapT=setTimeout(()=>taps=0,3000);if(taps>=10){taps=0;adminLogin()}}}
 function login(){
- app.innerHTML=head(0)+'<div class="card" style="margin-top:40px;text-align:center"><h2>خلّص مهام يومية، اجمع النقاط، واسحب أرباحك</h2><p class="mut">سجّل دخولك لحفظ رصيدك وتقدّمك</p><input id="rf" placeholder="رمز دعوة (اختياري)" value="'+esc(localStorage.getItem('hamo_ref')||'')+'"><button class="btn g" onclick="google()">المتابعة باستخدام Google</button></div>';bindLogo()}
+ app.innerHTML=head(0)+'<div class="card"><h3>إزاي تكسب؟</h3><p class="mut">١- سجّل دخولك بجوجل<br>٢- خلّص مهام يومية والعب واجمع نقاط<br>٣- حوّل نقاطك لفلوس واسحبها على محفظتك</p></div><div class="card"><h3>مهام كل يوم</h3><p class="mut">🎮 اكسب في الألعاب<br>🎡 لف عجلة الحظ<br>👥 ادعي أصحابك<br>🏆 شارك في المسابقات</p><button class="btn g" onclick="xoFriend()">العب XO مع صاحبك دلوقتي</button></div><div class="card" style="margin-top:16px;text-align:center"><h2>خلّص مهام يومية، اجمع النقاط، واسحب أرباحك</h2><p class="mut">سجّل دخولك لحفظ رصيدك وتقدّمك</p><input id="rf" placeholder="رمز دعوة (اختياري)" value="'+esc(localStorage.getItem('hamo_ref')||'')+'"><button class="btn g" onclick="google()">المتابعة باستخدام Google</button></div>';bindLogo()}
 async function google(){
  const r=$('#rf').value.trim().toUpperCase();if(r)localStorage.setItem('hamo_ref',r);
  await run(async()=>{
