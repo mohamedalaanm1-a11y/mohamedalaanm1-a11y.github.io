@@ -123,7 +123,7 @@ const ADMIN_EMAIL='mohamedalaanm1@gmail.com'; // حساب المطور في Supa
 const $=s=>document.querySelector(s),app=$('#app');
 let P,W,S={},booted=false;
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const egp=p=>(p*0.00015).toFixed(2);/* ~6667 pts = $1 */
+const egp=p=>(p*0.0002222).toFixed(2);/* 4500 pts = $1 */
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2800)};
 const ok=({data,error})=>{if(error)throw new Error(error.message);return data};
 const run=async f=>{try{return await f()}catch(e){toast('خطأ: '+e.message)}};
@@ -409,7 +409,7 @@ async function wallet(){
  const ST={pending:'قيد المراجعة',approved:'تمت الموافقة',paid:'تم التحويل',rejected:'مرفوض'};
  app.innerHTML=head(1)+'<div class="card big"><div>إجمالي النقاط</div><div class="n">'+W.points+'</div><div>= '+egp(W.points)+' دولار</div></div>'+
  '<div class="card grid"><div class="mut">من الألعاب<br><b>'+W.game_pts+'</b></div><div class="mut">من العجلة<br><b>'+W.wheel_pts+'</b></div><div class="mut">الإحالات<br><b>'+W.ref_pts+'</b></div><div class="mut">عمولات<br><b>'+W.comm_pts+'</b></div><div class="mut">من الإعلانات<br><b>'+(W.ad_pts||0)+'</b></div></div>'+
- '<div class="card"><h3>💸 طلب سحب</h3><div class="bar"><u style="width:'+Math.min(100,W.points/(+5000||1)*100)+'%"></u></div><p>'+(W.points>=+5000?'✅ تقدر تسحب دلوقتي':'فاضلك '+(S.min_withdraw-W.points)+' نقطة')+'</p><p class="mut">الحد الأدنى '+5000+' نقطة. المتاح: '+W.points+'</p><input id="wp" type="number" inputmode="numeric" placeholder="عدد النقاط" oninput="$(\'#wa\').textContent=egp(+this.value||0)"><p>المبلغ: <b id="wa">0.00</b> دولار</p><input id="wn" inputmode="numeric" placeholder="رقم المحفظة 01xxxxxxxxx"><select id="wm"><option>Vodafone Cash</option><option>Orange Cash</option><option>WE Cash</option><option>Etisalat Cash</option></select><button class="btn" onclick="withdraw()">تقديم طلب السحب</button></div>'+
+ '<div class="card"><h3>💸 طلب سحب</h3><div class="bar"><u style="width:'+Math.min(100,W.points/(+4500||1)*100)+'%"></u></div><p>'+(W.points>=+4500?'✅ تقدر تسحب دلوقتي':'فاضلك '+(S.min_withdraw-W.points)+' نقطة')+'</p><p class="mut">الحد الأدنى '+4500+' نقطة. المتاح: '+W.points+'</p><input id="wp" type="number" inputmode="numeric" placeholder="عدد النقاط" oninput="$(\'#wa\').textContent=egp(+this.value||0)"><p>المبلغ: <b id="wa">0.00</b> دولار</p><input id="wn" inputmode="numeric" placeholder="رقم المحفظة 01xxxxxxxxx"><select id="wm"><option>Vodafone Cash</option><option>Orange Cash</option><option>WE Cash</option><option>Etisalat Cash</option></select><button class="btn" onclick="withdraw()">تقديم طلب السحب</button></div>'+
  '<div class="card"><h3>طلباتي</h3>'+(M.length?M.map(w=>'<div class="tx"><span>'+'<b>$'+egp(w.points)+'</b><br><small class="mut">'+w.points+' نقطة · '+esc(w.method)+' · '+new Date(w.created_at).toLocaleDateString('ar-EG')+'</small></span><span class="badge s-'+w.status+'">'+({pending:'⏳ ',approved:'👍 ',paid:'✅ ',rejected:'❌ '})[w.status]+ST[w.status]+'</span></div>').join(''):'<p class="mut">لا توجد طلبات بعد.</p>')+'</div>';bindLogo()})}
 async function withdraw(){
  await run(async()=>{ok(await sb.rpc('request_withdrawal',{p:Math.floor(+$('#wp').value),no:$('#wn').value.trim(),m:$('#wm').value}));toast('تم تقديم الطلب بنجاح');wallet()})}
