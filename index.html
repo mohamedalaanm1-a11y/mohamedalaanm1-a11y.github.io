@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
-<head>
-<script src="https://quge5.com/88/tag.min.js" data-zone="327302" async data-cfasync="false"></script>
-<script>(function(s){s.dataset.zone='12556398',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>
-<script>(function(s){s.dataset.zone='12563428',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>
+<head><!-- Adsterra ad code will be added here -->
+
+
+
 <meta charset="utf-8">
 <title>كسّيب | مهام يومية واكسب نقاط</title>
 <meta name="claude:search" content="تطبيق ألعاب ومكافآت عربي مرتبط بـ Supabase: لعبة مستويات، عجلة حظ يومية، محفظة نقاط وسحب، دعوة أصدقاء، ولوحة مطور سرية.">
@@ -376,9 +376,9 @@ async function taskAdd(){await run(async()=>{ok(await sb.rpc('admin_task',{title
 async function taskDel(id){await run(async()=>{ok(await sb.rpc('admin_task',{del:id}));await taskAdmin()})}
 function quick(t){$('#mt').value=t;$('#ms').click()}
 
-/* إعلان Monetag */
-function vig(){if(NATIVE)return;document.getElementById('mtag')?.remove();const x=document.createElement('script');x.id='mtag';x.dataset.zone='12556398';x.src='https://n6wxm.com/vignette.min.js';document.body.appendChild(x)}
-setInterval(()=>{const playing=$('#arena')&&typeof G!=='undefined'&&G&&!G.over;if(!playing&&!document.hidden&&!$('#ov').classList.contains('on'))vig()},180000);
+/* إعلان */
+function vig(){return;if(NATIVE)return;document.getElementById('mtag')?.remove();const x=document.createElement('script');x.id='mtag';x.dataset.zone='12556398';x.src='';document.body.appendChild(x)}
+setInterval(()=>{return;const playing=$('#arena')&&typeof G!=='undefined'&&G&&!G.over;if(!playing&&!document.hidden&&!$('#ov').classList.contains('on'))vig()},180000);
 
 function myAd(cb){
  const m=String(S.ad_media||''),l=String(S.ad_link||'');
@@ -518,7 +518,7 @@ async function ad(kind,cb){
  if(kind==='level'){const k=(+localStorage.getItem('lv')||0)+1;localStorage.setItem('lv',k);if(k%2)return cb()}
  if(kind!=='level'||(S.ads&&S.ads.level===false))return cb();
  const A=NATIVE&&Capacitor.Plugins.StartIo;
- if(!A){vig();return myAd(cb)}
+ if(!A){return myAd(cb)}
  const n=1;
  for(let k=0;k<n;k++){
   try{const x=await A.showInterstitial({test:(S.ads||{}).test!==false});}catch(e){}}
@@ -538,7 +538,7 @@ document.documentElement.dataset.c=localStorage.getItem('hamo_c')||'ocean';
 function setTheme(c){localStorage.setItem('hamo_c',c);document.documentElement.dataset.c=c;toast('تم تغيير اللون')}
 ['home','games','contests','wallet','notifs'].forEach(n=>{const o=window[n];window[n]=function(...a){CUR=n;drawNav();return o.apply(this,a)}});
 
-if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{})}booted=true;boot();
+booted=true;boot();
 </script>
 <p style="text-align:center;padding-bottom:90px"><a href="privacy.html" style="color:#fde68a">سياسة الخصوصية والشروط</a></p>
 <script>
