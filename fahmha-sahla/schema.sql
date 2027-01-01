@@ -16,7 +16,8 @@ create table if not exists public.profiles (
   email text not null unique,
   phone text not null unique check (phone ~ '^01[0125][0-9]{8}$'),
   grade int not null check (grade in (1,2,3)),
-  track text check (track in ('medicine','engineering','business','arts')),
+  -- تانية بكالوريا: medicine/engineering/business/arts — تالتة ثانوي: science/math/arts(أدبي)
+  track text check (track in ('medicine','engineering','business','arts','science','math')),
   role text not null default 'student' check (role in ('student','admin')),
   banned boolean not null default false,
   whatsapp_verified boolean not null default false,
@@ -27,6 +28,11 @@ create table if not exists public.profiles (
   referred_by uuid references public.profiles(id),
   created_at timestamptz not null default now()
 );
+
+-- لو الجدول كان اتعمل قبل تصحيح تالتة ثانوي: وسّع قيد track ليشمل science/math
+alter table public.profiles drop constraint if exists profiles_track_check;
+alter table public.profiles add constraint profiles_track_check
+  check (track in ('medicine','engineering','business','arts','science','math'));
 
 create table if not exists public.notifications (
   id bigint generated always as identity primary key,
@@ -139,11 +145,12 @@ language sql immutable as $$
                    when 'business' then array['إدارة الأعمال','المحاسبة']
                    when 'arts' then array['علم النفس','اللغة الأجنبية الثانية']
                    else array[]::text[] end
-    else case p_track when 'medicine' then array['الأحياء (مستوى متقدم)','الكيمياء (مستوى متقدم)']
-                      when 'engineering' then array['الرياضيات (مستوى متقدم)','الفيزياء (مستوى متقدم)']
-                      when 'business' then array['الاقتصاد (مستوى متقدم)','الرياضيات']
-                      when 'arts' then array['الجغرافيا (مستوى متقدم)','الإحصاء']
+    when p_grade = 3 then case p_track
+                      when 'science' then array['اللغة العربية','اللغة الأجنبية الأولى','الأحياء','الكيمياء','الفيزياء']
+                      when 'math' then array['اللغة العربية','اللغة الأجنبية الأولى','الرياضيات','الكيمياء','الفيزياء']
+                      when 'arts' then array['اللغة العربية','اللغة الأجنبية الأولى','التاريخ','الجغرافيا','الإحصاء']
                       else array[]::text[] end
+    else array[]::text[]
   end;
 $$;
 
@@ -172,7 +179,15 @@ create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
   v_inviter uuid;
+  v_grade int := (new.raw_user_meta_data->>'grade')::int;
+  v_track text := nullif(new.raw_user_meta_data->>'track','');
 begin
+  if v_grade not in (1,2,3)
+     or (v_grade = 1 and v_track is not null)
+     or (v_grade = 2 and (v_track is null or v_track not in ('medicine','engineering','business','arts')))
+     or (v_grade = 3 and (v_track is null or v_track not in ('science','math','arts'))) then
+    raise exception 'اختار الصف والمسار/الشعبة صح';
+  end if;
   select id into v_inviter from public.profiles
    where invite_code = upper(coalesce(new.raw_user_meta_data->>'invite_code',''));
   insert into public.profiles(id,name,email,phone,grade,track,role,invite_code,referred_by)
@@ -181,8 +196,8 @@ begin
     coalesce(new.raw_user_meta_data->>'name','طالب'),
     lower(new.email),
     new.raw_user_meta_data->>'phone',
-    (new.raw_user_meta_data->>'grade')::int,
-    nullif(new.raw_user_meta_data->>'track',''),
+    v_grade,
+    v_track,
     case when lower(new.email) = 'mohamedalaanm1@gmail.com' then 'admin' else 'student' end,
     'FS' || upper(substr(md5(random()::text || new.id::text),1,6)),
     v_inviter

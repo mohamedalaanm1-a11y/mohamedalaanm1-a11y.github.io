@@ -57,7 +57,7 @@ async function sbCatalog() {
       if (r.key === 'competition_prize') prize = r.value;
     }
   } catch {}
-  return { packages: Object.values(PACKAGES), tracks: TRACKS, stagesPerSubject: STAGES_PER_SUBJECT,
+  return { packages: Object.values(PACKAGES), tracks: TRACKS, tracksByGrade: TRACKS_BY_GRADE, stagesPerSubject: STAGES_PER_SUBJECT,
     paymentWalletNumber: wallet, competitionPrize: prize };
 }
 async function supabaseRecharge(fd) {

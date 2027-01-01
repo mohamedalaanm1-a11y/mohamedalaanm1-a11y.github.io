@@ -10,13 +10,22 @@ const PACKAGES = {
   gamda1:  { code: 'gamda1',  name: 'الجامدة أوي (ترم)',   price: 155, stages: null, terms: 1 },
   gamda2:  { code: 'gamda2',  name: 'الجامدة أوي (ترمين)', price: 300, stages: null, terms: 2 },
 };
-const TRACKS = { medicine: 'الطب وعلوم الحياة', engineering: 'الهندسة وعلوم الحاسب', business: 'الأعمال', arts: 'الآداب والفنون' };
+const TRACKS_BY_GRADE = {
+  2: { medicine: 'الطب وعلوم الحياة', engineering: 'الهندسة وعلوم الحاسب', business: 'الأعمال', arts: 'الآداب والفنون' },
+  3: { science: 'علمي علوم', math: 'علمي رياضيات', arts: 'أدبي' },
+};
+const TRACKS = { ...TRACKS_BY_GRADE[2], ...TRACKS_BY_GRADE[3] };
+const gradeName = g => ['','أولى بكالوريا','تانية بكالوريا','تالتة ثانوي'][g] || '';
+const trackName = (grade, track) => (TRACKS_BY_GRADE[grade] || {})[track] || TRACKS[track] || track || '';
 const STAGES_PER_SUBJECT = 8;
 function subjectsFor(grade, track) {
   if (grade === 1) return ['اللغة العربية','اللغة الأجنبية الأولى','التاريخ','الرياضيات','العلوم المتكاملة','الفلسفة والمنطق'];
   const common = ['اللغة العربية','التاريخ المصري','اللغة الأجنبية الأولى'];
   if (grade === 2) return [...common, ...({ medicine:['الرياضيات','الفيزياء'], engineering:['الكيمياء','البرمجة'], business:['إدارة الأعمال','المحاسبة'], arts:['علم النفس','اللغة الأجنبية الثانية'] }[track] || [])];
-  return { medicine:['الأحياء (مستوى متقدم)','الكيمياء (مستوى متقدم)'], engineering:['الرياضيات (مستوى متقدم)','الفيزياء (مستوى متقدم)'], business:['الاقتصاد (مستوى متقدم)','الرياضيات'], arts:['الجغرافيا (مستوى متقدم)','الإحصاء'] }[track] || [];
+  if (grade === 3) return { science:['اللغة العربية','اللغة الأجنبية الأولى','الأحياء','الكيمياء','الفيزياء'],
+    math:['اللغة العربية','اللغة الأجنبية الأولى','الرياضيات','الكيمياء','الفيزياء'],
+    arts:['اللغة العربية','اللغة الأجنبية الأولى','التاريخ','الجغرافيا','الإحصاء'] }[track] || [];
+  return [];
 }
 const DB_KEY = 'fahmha_pages_db_v1';
 function freshDb() {
@@ -94,7 +103,7 @@ function assistantReply(text, user) {
   if (/(سلام|اهلا|أهلا|هاي|صباح|مساء)/.test(t)) return `أهلًا يا ${user.name.split(' ')[0]} 👋 أنا مساعد فهمها سهلة. اسألني عن الباقات أو الشحن أو موادك، ولو عندك مشكلة في حسابك كلّم خدمة العملاء من نفس التطبيق.`;
   if (/(باق|اشتراك|سعر|كام)/.test(t)) return 'الباقات على كل مواد صفك: العادية 30 جنيه تفتح أول مرحلتين، المميزة 55 جنيه تفتح 5 مراحل، والجامدة أوي 155 جنيه للترم (300 للترمين) وتفتح كل المراحل.';
   if (/(شحن|تحويل|محفظ|ادفع|دفع)/.test(t)) return `للشحن: حوّل من أي محفظة على الرقم ${DB.settings.paymentWalletNumber}، وبعدين من قسم الباقات اختار باقتك واكتب رقم المحفظة اللي حوّلت منه وارفع سكرين شوت التحويل. الإدارة تراجع وتفعّل، وهيوصلك إشعار بالنتيجة. ملحوظة: دي نسخة تجريبية على جهازك، فطلب الشحن هنا للتجربة بس.`;
-  if (/(ماد|مواد|منهج|محاضر)/.test(t)) return `موادك في ${user.grade === 1 ? 'أولى' : user.grade === 2 ? 'تانية' : 'تالتة'} بكالوريا: ${subjectsFor(user.grade, user.track).join('، ')}. كل مادة فيها ${STAGES_PER_SUBJECT} مراحل، والمنهج بيتبني مرحلة مرحلة.`;
+  if (/(ماد|مواد|منهج|محاضر)/.test(t)) return `موادك في ${gradeName(user.grade)}: ${subjectsFor(user.grade, user.track).join('، ')}. كل مادة فيها ${STAGES_PER_SUBJECT} مراحل، والمنهج بيتبني مرحلة مرحلة.`;
   if (/(صندوق|دعو|صحاب|اصحاب|أصحاب)/.test(t)) return `الصندوق السحري: ادعُ 5 من صحابك بكودك (${user.invite_code})، ولما يسجلوا ويكملوا أول محاضرة افتح الصندوق: 60% باقة عادية و40% مميزة، والتفعيل بعد مراجعة الإدارة.`;
   if (/(امتحان|مسابق)/.test(t)) return 'الامتحانات والمسابقة الأسبوعية بالنقاط موجودة في التطبيق، وكل محاضرة تكملها تزود نقاطك. تابع الإشعارات عشان تعرف المسابقات الجديدة.';
   return 'فهمتك. أنا لسه بتعلم أرد على أسئلة المنهج بالتفصيل، لكن أقدر أساعدك دلوقتي في الباقات والشحن والمواد والصندوق السحري. ولو دي مشكلة في حسابك، ابعت لخدمة العملاء وهترد عليك الإدارة هنا.';
@@ -159,7 +168,7 @@ async function localApi(path, opts = {}) {
   const method = opts.method || 'GET';
   const b = opts.body ? JSON.parse(opts.body) : {};
   const p = path;
-  if (p === '/api/catalog') return { packages: Object.values(PACKAGES), tracks: TRACKS,
+  if (p === '/api/catalog') return { packages: Object.values(PACKAGES), tracks: TRACKS, tracksByGrade: TRACKS_BY_GRADE,
     stagesPerSubject: STAGES_PER_SUBJECT, paymentWalletNumber: DB.settings.paymentWalletNumber,
     competitionPrize: DB.settings.competitionPrize };
   if (p === '/api/auth/register' && method === 'POST') {
@@ -171,7 +180,7 @@ async function localApi(path, opts = {}) {
     if (!phone) throw new Error('اكتب رقم موبايل مصري صح عليه واتساب (01xxxxxxxxx)');
     if (password.length < 8) throw new Error('كلمة السر 8 حروف على الأقل');
     if (![1, 2, 3].includes(grade)) throw new Error('اختار الصف');
-    if (grade > 1 && !TRACKS[track]) throw new Error('اختار المسار');
+    if (grade > 1 && !(TRACKS_BY_GRADE[grade] || {})[track]) throw new Error(grade === 3 ? 'اختار الشعبة' : 'اختار المسار');
     if (DB.users.some(u => u.email === email)) throw new Error('البريد ده متسجل قبل كده على الجهاز ده، سجل دخول');
     if (DB.users.some(u => u.phone === phone)) throw new Error('الرقم ده متسجل قبل كده على الجهاز ده، ومينفعش الرقم في حسابين');
     const inviter = b.inviteCode ? DB.users.find(u => u.invite_code === String(b.inviteCode).trim().toUpperCase()) : null;
@@ -439,7 +448,6 @@ async function viewScreenshotAny(id, path) {
   if (SUPABASE_MODE) return supabaseViewScreenshot(path);
   return viewScreenshot(id);
 }
-const gradeName = g => ['','أولى','تانية','تالتة'][g] + ' بكالوريا';
 async function boot() {
   catalog = await api('/api/catalog');
   try { me = await api('/api/me'); } catch { me = null; }
@@ -448,9 +456,9 @@ async function boot() {
 function render() { if (!me) return renderAuth(); renderShell(); }
 
 function renderAuth(mode = 'login', extra = '') {
-  const trackOpts = Object.entries(catalog.tracks).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  const trackOpts = g => Object.entries((catalog.tracksByGrade || {})[g] || {}).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
   app.innerHTML = `<div class="auth">
-    <div class="hero"><h1>فهمها سهلة</h1><p>شرح بسيط وامتحان يطمنك — أولى وتانية وتالتة بكالوريا</p></div>
+    <div class="hero"><h1>فهمها سهلة</h1><p>شرح بسيط وامتحان يطمنك — أولى وتانية بكالوريا وتالتة ثانوي</p></div>
     <div class="trialbar">${SUPABASE_MODE ? '✅ النسخة دي مربوطة بـ Supabase: حسابك وبياناتك وطلبات الشحن حقيقية وبتوصل للإدارة، ورمز البريد بيتبعت فعليًا. تحقق واتساب لسه هيتفعل بمزود رسمي.' : '⚠️ وضع تجربة محلي: البيانات على جهازك بس، ومفيش تحقق بريد أو واتساب حقيقي، وطلب شحن من جهازك مش هيوصل لإدارة على جهاز تاني.'}</div>
     <div class="tabs">
       <button class="${mode === 'login' ? 'on' : ''}" onclick="renderAuth('login')">تسجيل الدخول</button>
@@ -467,8 +475,8 @@ function renderAuth(mode = 'login', extra = '') {
       <div class="field"><label>البريد الإلكتروني</label><input name="email" type="email" required autocomplete="email"></div>
       <div class="field"><label>رقم الموبايل المصري (عليه واتساب)</label><input name="phone" inputmode="tel" placeholder="01xxxxxxxxx" required autocomplete="tel"></div>
       <div class="field"><label>كلمة السر (8 حروف على الأقل)</label><input name="password" type="password" required autocomplete="new-password"></div>
-      <div class="field"><label>الصف</label><select name="grade" id="gradeSel"><option value="1">أولى بكالوريا</option><option value="2">تانية بكالوريا</option><option value="3">تالتة بكالوريا</option></select></div>
-      <div class="field" id="trackWrap" style="display:none"><label>المسار</label><select name="track">${trackOpts}</select></div>
+      <div class="field"><label>الصف</label><select name="grade" id="gradeSel"><option value="1">أولى بكالوريا</option><option value="2">تانية بكالوريا</option><option value="3">تالتة ثانوي</option></select></div>
+      <div class="field" id="trackWrap" style="display:none"><label id="trackLabel">المسار</label><select name="track" id="trackSel">${trackOpts(2)}</select></div>
       <div class="field"><label>كود دعوة صاحبك (اختياري)</label><input name="inviteCode"></div>
       <p class="small">${SUPABASE_MODE ? 'هنبعت رمز تأكيد على بريدك الحقيقي، والرقم والبريد مينفعش يتسجلوا في حسابين. تحقق واتساب هيتفعل بمزود رسمي.' : 'في وضع التجربة المحلي مفيش بريد أو واتساب حقيقي: هيظهر لك رمزا تأكيد تجريبيان بعد التسجيل. الرقم والبريد مينفعش يتسجلوا في حسابين على نفس الجهاز.'}</p>
       <button class="btn" style="width:100%">اعمل حسابي</button></form>` : ''}
@@ -484,7 +492,7 @@ function renderAuth(mode = 'login', extra = '') {
     if (wa) { wa.required = false; wa.closest('.field').style.display = 'none'; }
   }
   const gradeSel = document.getElementById('gradeSel');
-  if (gradeSel) gradeSel.onchange = () => document.getElementById('trackWrap').style.display = gradeSel.value === '1' ? 'none' : '';
+  if (gradeSel) gradeSel.onchange = () => { const g = gradeSel.value; document.getElementById('trackWrap').style.display = g === '1' ? 'none' : ''; document.getElementById('trackLabel').textContent = g === '3' ? 'الشعبة' : 'المسار'; document.getElementById('trackSel').innerHTML = trackOpts(g); };
   document.getElementById('f').onsubmit = async e => {
     e.preventDefault();
     const b = Object.fromEntries(new FormData(e.target));
@@ -521,7 +529,7 @@ function renderShell() {
   if (view === 'home') {
     const doneSet = new Set(me.progress.map(p => p.subject + ':' + p.stage));
     body = `<div class="trialbar">${SUPABASE_MODE ? '✅ النسخة دي مربوطة بـ Supabase: حسابك وبياناتك وطلبات الشحن حقيقية وبتوصل للإدارة، ورمز البريد بيتبعت فعليًا. تحقق واتساب لسه هيتفعل بمزود رسمي.' : '⚠️ وضع تجربة محلي: البيانات على جهازك بس، ومفيش تحقق بريد أو واتساب حقيقي، وطلب شحن من جهازك مش هيوصل لإدارة على جهاز تاني.'}</div><div class="hero"><h1>أهلًا يا ${esc(u.name.split(' ')[0])} 👋</h1>
-      <p>${gradeName(u.grade)}${u.track ? ' — ' + esc(catalog.tracks[u.track]) : ''} · نقاطك: <b>${u.points}</b> · باقتك: <b>${u.packageCode ? esc(catalog.packages.find(p => p.code === u.packageCode)?.name || u.packageCode) : 'لسه مفيش باقة'}</b></p></div>
+      <p>${gradeName(u.grade)}${u.track ? ' — ' + esc(trackName(u.grade, u.track)) : ''} · نقاطك: <b>${u.points}</b> · باقتك: <b>${u.packageCode ? esc(catalog.packages.find(p => p.code === u.packageCode)?.name || u.packageCode) : 'لسه مفيش باقة'}</b></p></div>
     <div class="card"><h3 style="margin-top:0">كمّل من حيث وقفت</h3>
       <p class="small">أنجزت ${me.progress.length} مرحلة. المراحل المفتوحة لك دلوقتي: ${Math.max(1, me.unlockedStages)} من ${catalog.stagesPerSubject} في كل مادة.</p>
       <div class="quick">
