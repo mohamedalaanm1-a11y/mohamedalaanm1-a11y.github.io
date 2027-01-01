@@ -778,3 +778,432 @@ grant execute on function public.get_me(), public.complete_stage(text,int),
   public.admin_distribute_exam_prizes(), public.open_treasure(),
   public.admin_send_message(uuid,text)
 to authenticated;
+
+-- ============================================================
+-- اختيار المواد + الامتحان الشهري (نفس migration-monthly-exam.sql)
+-- ============================================================
+-- فهمها سهلة — ترحيل: اختيار المواد + الامتحان الشهري (دورة 28 يوم)
+-- شغّله مرة واحدة في Supabase SQL Editor. آمن لإعادة التشغيل.
+-- الطالب يختار مواده (اللي مش مختارها ما تظهرش له، وسعر الباقة ما بيقلش).
+-- الامتحان الشهري: لكل مادة مختارة 4 نماذج × 15 سؤال، محاولة واحدة لكل نموذج،
+-- والشرط مهام الشهر: محاضرة منجزة على الأقل في كل مادة مختارة + 4 محاضرات إجمالًا.
+-- الامتحان بيقفل أول يوم في الدورة الجديدة (month_key بيتغير كل 28 يوم).
+
+-- ---------- المواد المختارة ----------
+alter table public.profiles add column if not exists chosen_subjects jsonb;
+
+-- مواد الطالب بعد فلترة اختياره (فاضية/null = كل المواد، حسابات قديمة)
+create or replace function public.subjects_for_chosen(
+  p_grade int, p_track text, p_specialization text, p_chosen jsonb)
+returns text[] language sql immutable as $$
+  select case
+    when p_chosen is null or jsonb_typeof(p_chosen) <> 'array'
+         or jsonb_array_length(p_chosen) = 0
+      then public.subjects_for(p_grade, p_track, p_specialization)
+    else coalesce(
+      (select array_agg(x order by ord)
+         from unnest(public.subjects_for(p_grade, p_track, p_specialization))
+              with ordinality as t(x, ord)
+        where p_chosen ? x),
+      public.subjects_for(p_grade, p_track, p_specialization))
+  end;
+$$;
+
+-- ---------- جدول محاولات الامتحان الشهري ----------
+create table if not exists public.monthly_exam_attempts (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  month_key int not null,
+  subject text not null,
+  model_no int not null check (model_no between 1 and 4),
+  score int not null check (score >= 0),
+  total int not null check (total = 15 and score <= total),
+  duration_sec int not null default 0 check (duration_sec >= 0),
+  prize_package text check (prize_package in ('normal','premium','gamda1')),
+  prize_distributed boolean not null default false,
+  created_at timestamptz not null default now(),
+  unique (user_id, month_key, subject, model_no)
+);
+alter table public.monthly_exam_attempts enable row level security;
+drop policy if exists "monthly exam: own or admin read" on public.monthly_exam_attempts;
+create policy "monthly exam: own or admin read" on public.monthly_exam_attempts
+  for select using (user_id = auth.uid() or public.is_admin());
+-- الكتابة RPC بس، والقراءة المباشرة محتاجة GRANT (درس permission denied)
+grant select on public.monthly_exam_attempts to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
+-- رقم الدورة الحالية: بيتغير كل 28 يوم، فالنماذج القديمة بتقفل لوحدها
+create or replace function public.current_month_key() returns int
+language sql stable as $$
+  select floor(extract(epoch from now()) / 86400 / 28)::int;
+$$;
+
+-- ---------- إنشاء الملف الشخصي: حفظ المواد المختارة من بيانات التسجيل ----------
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_inviter uuid;
+  v_grade int := (new.raw_user_meta_data->>'grade')::int;
+  v_track text := nullif(new.raw_user_meta_data->>'track','');
+  v_spec text := nullif(new.raw_user_meta_data->>'specialization','');
+  v_chosen jsonb := null;
+  v_all text[];
+  v_picked text[];
+begin
+  if v_grade not in (1,2,3)
+     or (v_grade = 1 and v_track is not null)
+     or (v_grade = 2 and (v_track is null or v_track not in ('medicine','engineering','business','arts')))
+     or (v_grade = 3 and (v_track is null or v_track not in ('science','math','arts'))) then
+    raise exception 'اختار الصف والمسار/الشعبة صح';
+  end if;
+  if v_grade = 2 then
+    if v_spec is null
+       or (v_track = 'medicine'    and v_spec not in ('الفيزياء','الرياضيات'))
+       or (v_track = 'engineering' and v_spec not in ('الكيمياء','البرمجة والذكاء الاصطناعي'))
+       or (v_track = 'business'    and v_spec not in ('المحاسبة','إدارة الأعمال'))
+       or (v_track = 'arts'        and v_spec not in ('علم النفس','اللغة الأجنبية الثانية')) then
+      raise exception 'اختار مادة التخصص';
+    end if;
+  else
+    v_spec := null;
+  end if;
+  -- المواد المختارة: JSON array في بيانات التسجيل، تتفلتر على مواد الصف/المسار
+  begin
+    v_chosen := nullif(new.raw_user_meta_data->>'chosen_subjects','')::jsonb;
+  exception when others then
+    v_chosen := null;
+  end;
+  if v_chosen is not null and jsonb_typeof(v_chosen) = 'array'
+     and jsonb_array_length(v_chosen) > 0 then
+    v_all := public.subjects_for(v_grade, v_track, v_spec);
+    select array_agg(x order by ord) into v_picked
+      from unnest(v_all) with ordinality as t(x, ord)
+     where v_chosen ? x;
+    if v_picked is null or array_length(v_picked, 1) = 0 then
+      raise exception 'اختار مادة واحدة على الأقل من موادك';
+    end if;
+    -- اختار الكل = بدون تقييد
+    v_chosen := case when array_length(v_picked, 1) = array_length(v_all, 1)
+                     then null else to_jsonb(v_picked) end;
+  else
+    v_chosen := null;
+  end if;
+  select id into v_inviter from public.profiles
+   where invite_code = upper(coalesce(new.raw_user_meta_data->>'invite_code',''));
+  insert into public.profiles(id,name,email,phone,grade,track,specialization,
+      chosen_subjects,role,invite_code,referred_by)
+  values (
+    new.id,
+    coalesce(new.raw_user_meta_data->>'name','طالب'),
+    lower(new.email),
+    new.raw_user_meta_data->>'phone',
+    v_grade,
+    v_track,
+    v_spec,
+    v_chosen,
+    case when lower(new.email) = 'mohamedalaanm1@gmail.com' then 'admin' else 'student' end,
+    'FS' || upper(substr(md5(random()::text || new.id::text),1,6)),
+    v_inviter
+  );
+  perform public.notify(new.id,'welcome','أهلًا بيك في فهمها سهلة 🎉','حسابك اتعمل، أكّد بريدك وابدأ أول مرحلة');
+  return new;
+end $$;
+
+-- ---------- get_me: المواد المختارة بس هي اللي تظهر ----------
+create or replace function public.get_me() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare p public.profiles; v_qualified int; v_claim public.magic_claims;
+begin
+  select * into p from public.profiles where id = auth.uid();
+  if not found then raise exception 'مش مسجل دخول'; end if;
+  if p.banned then raise exception 'حسابك محظور، كلّم خدمة العملاء'; end if;
+  select count(*) into v_qualified from public.profiles r
+   where r.referred_by = p.id
+     and exists (select 1 from public.progress pr where pr.user_id = r.id);
+  select * into v_claim from public.magic_claims where user_id = p.id;
+  return jsonb_build_object(
+    'user', jsonb_build_object('id',p.id,'name',p.name,'email',p.email,'phone',p.phone,
+      'grade',p.grade,'track',p.track,'specialization',p.specialization,'role',p.role,'banned',p.banned,
+      'emailVerified',true,'whatsappVerified',p.whatsapp_verified,
+      'packageCode',p.package_code,'packageUntil',p.package_until,'points',p.points,
+      'inviteCode',p.invite_code,
+      'chosenSubjects',p.chosen_subjects,
+      'allSubjects',to_jsonb(public.subjects_for(p.grade,p.track,p.specialization)),
+      'subjects',to_jsonb(public.subjects_for_chosen(p.grade,p.track,p.specialization,p.chosen_subjects))),
+    'unlockedStages', case when p.package_code is null or p.package_until < now() then 0
+                           else public.package_stages(p.package_code) end,
+    'progress', coalesce((select jsonb_agg(jsonb_build_object('subject',subject,'stage',stage))
+                            from public.progress where user_id = p.id),'[]'::jsonb),
+    'unread', (select count(*) from public.notifications where user_id = p.id and not is_read),
+    'referrals', jsonb_build_object('qualified',v_qualified,'needed',5,
+      'claim', case when v_claim.id is null then null else jsonb_build_object(
+        'prize', case v_claim.prize_package when 'normal' then 'العادية' else 'المميزة' end,
+        'status', v_claim.status) end));
+end $$;
+
+-- ---------- تعديل المواد المختارة من الحساب ----------
+create or replace function public.set_chosen_subjects(p_subjects jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles; v_all text[]; v_picked text[];
+begin
+  select * into p from public.profiles where id = auth.uid() and not banned;
+  if not found then raise exception 'سجل دخول الأول'; end if;
+  if p_subjects is null or jsonb_typeof(p_subjects) <> 'array' then
+    raise exception 'اختار موادك';
+  end if;
+  v_all := public.subjects_for(p.grade, p.track, p.specialization);
+  select array_agg(x order by ord) into v_picked
+    from unnest(v_all) with ordinality as t(x, ord)
+   where p_subjects ? x;
+  if v_picked is null or array_length(v_picked, 1) = 0 then
+    raise exception 'اختار مادة واحدة على الأقل من موادك';
+  end if;
+  update public.profiles
+     set chosen_subjects = case when array_length(v_picked, 1) = array_length(v_all, 1)
+                                then null else to_jsonb(v_picked) end
+   where id = p.id;
+  return jsonb_build_object('ok', true, 'subjects', to_jsonb(v_picked),
+    'message', 'اتحفظت موادك المختارة ✅ سعر الباقة زي ما هو من غير ما يقل');
+end $$;
+
+-- ---------- إكمال مرحلة: من المواد المختارة بس ----------
+create or replace function public.complete_stage(p_subject text, p_stage int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles; v_before int; v_inserted int;
+begin
+  select * into p from public.profiles where id = auth.uid() and not banned;
+  if not found then raise exception 'سجل دخول الأول'; end if;
+  if not (p_subject = any(public.subjects_for_chosen(
+      p.grade, p.track, p.specialization, p.chosen_subjects))) then
+    raise exception 'المادة دي مش من موادك المختارة'; end if;
+  if p_stage < 1 or p_stage > 8 then raise exception 'مرحلة غير صحيحة'; end if;
+  if p_stage > greatest(1, case when p.package_code is null or p.package_until < now()
+                                then 0 else public.package_stages(p.package_code) end) then
+    raise exception 'المرحلة دي مقفولة، فعّل باقة تفتحها'; end if;
+  select count(*) into v_before from public.progress where user_id = p.id;
+  insert into public.progress(user_id,subject,stage) values (p.id,p_subject,p_stage)
+  on conflict do nothing;
+  get diagnostics v_inserted = row_count;
+  if v_inserted > 0 then
+    update public.profiles set points = points + 10 where id = p.id returning points into p.points;
+  end if;
+  if v_before = 0 and p.referred_by is not null then
+    perform public.notify(p.referred_by,'referral','صديقك كمل أول محاضرة 🎉','تقدمك في الصندوق السحري زاد');
+  end if;
+  return jsonb_build_object('points', p.points);
+end $$;
+
+-- ---------- مهام الشهر (داخلية) ----------
+create or replace function public.monthly_tasks_json(p_user uuid, p_subjects text[])
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  v_per jsonb := '[]'::jsonb;
+  v_total int := 0;
+  v_missing text[] := array[]::text[];
+  v_subject text;
+  v_done int;
+begin
+  foreach v_subject in array coalesce(p_subjects, array[]::text[]) loop
+    select count(distinct stage) into v_done
+      from public.progress where user_id = p_user and subject = v_subject;
+    v_total := v_total + v_done;
+    if v_done < 1 then v_missing := v_missing || v_subject; end if;
+    v_per := v_per || jsonb_build_object(
+      'subject', v_subject, 'completed', v_done, 'met', v_done >= 1);
+  end loop;
+  return jsonb_build_object(
+    'perSubject', v_per,
+    'total', v_total,
+    'requiredTotal', 4,
+    'missing', to_jsonb(v_missing),
+    'eligible', coalesce(array_length(p_subjects, 1), 0) > 0
+                and v_total >= 4 and array_length(v_missing, 1) is null);
+end $$;
+revoke all on function public.monthly_tasks_json(uuid, text[])
+  from public, anon, authenticated;
+
+-- ---------- حالة الامتحان الشهري + ترتيب الدورة ----------
+create or replace function public.monthly_leaderboard(p_month int default null)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  p public.profiles;
+  v_month int := coalesce(p_month, public.current_month_key());
+  v_subjects text[];
+  v_tasks jsonb;
+  v_day int;
+  v_rank int;
+begin
+  select * into p from public.profiles where id = auth.uid();
+  if not found then raise exception 'سجل دخول الأول'; end if;
+  if p.banned then raise exception 'حسابك محظور، كلّم خدمة العملاء'; end if;
+  v_subjects := public.subjects_for_chosen(p.grade, p.track, p.specialization, p.chosen_subjects);
+  v_tasks := public.monthly_tasks_json(p.id, v_subjects);
+  v_day := least(28, greatest(1,
+    floor(extract(epoch from now()) / 86400)::int - v_month * 28 + 1));
+  select r.rank into v_rank from (
+    select user_id, row_number() over (
+      order by sum(score) desc, sum(duration_sec) asc, min(created_at) asc) as rank
+    from public.monthly_exam_attempts where month_key = v_month
+    group by user_id) r where r.user_id = p.id;
+  return jsonb_build_object(
+    'cycle', jsonb_build_object(
+      'monthKey', v_month, 'cycleDays', 28, 'dayInCycle', v_day,
+      'daysLeft', 28 - v_day + 1,
+      'startsAt', to_timestamp(v_month * 28 * 86400),
+      'endsAt', to_timestamp((v_month + 1) * 28 * 86400)),
+    'subjects', to_jsonb(v_subjects),
+    'tasks', v_tasks,
+    'eligible', (v_tasks->>'eligible')::boolean,
+    'prizesDistributed', coalesce((select value = 'true' from public.settings
+      where key = 'monthly_prizes_' || v_month), false),
+    'myAttempts', coalesce((
+      select jsonb_agg(jsonb_build_object('subject', subject, 'model', model_no,
+        'score', score, 'total', total, 'duration', duration_sec) order by subject, model_no)
+      from public.monthly_exam_attempts
+      where user_id = p.id and month_key = v_month), '[]'::jsonb),
+    'myRank', v_rank,
+    'leaderboard', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'rank', r.rank, 'name', r.name, 'score', r.score, 'total', r.total,
+        'duration', r.duration, 'models', r.models,
+        'prize', case when r.rank = 1 then 'gamda1'
+                      when r.rank between 2 and 11 then 'premium'
+                      when r.rank between 12 and 111 then 'normal' end)
+        order by r.rank)
+      from (select a.user_id, pr.name, sum(a.score) as score, sum(a.total) as total,
+              sum(a.duration_sec) as duration, count(*) as models,
+              row_number() over (order by sum(a.score) desc,
+                sum(a.duration_sec) asc, min(a.created_at) asc) as rank
+            from public.monthly_exam_attempts a
+            join public.profiles pr on pr.id = a.user_id
+            where a.month_key = v_month and not pr.banned
+            group by a.user_id, pr.name) r
+      where r.rank <= 111), '[]'::jsonb));
+end $$;
+
+-- ---------- تسليم نموذج: مهام الشهر + محاولة واحدة + الدورة الحالية بس ----------
+create or replace function public.submit_monthly_exam(
+  p_subject text, p_model int, p_score int, p_total int, p_duration int)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  p public.profiles;
+  v_month int := public.current_month_key();
+  v_subjects text[];
+  v_tasks jsonb;
+  v_rank int;
+begin
+  select * into p from public.profiles where id = auth.uid() and not banned;
+  if not found then raise exception 'سجل دخول الأول'; end if;
+  v_subjects := public.subjects_for_chosen(p.grade, p.track, p.specialization, p.chosen_subjects);
+  if not (p_subject = any(v_subjects)) then
+    raise exception 'المادة دي مش من موادك المختارة'; end if;
+  if p_model is null or p_model < 1 or p_model > 4 then
+    raise exception 'رقم النموذج غير صحيح'; end if;
+  if p_total is null or p_total <> 15 or p_score is null
+     or p_score < 0 or p_score > p_total then
+    raise exception 'نتيجة غير صحيحة'; end if;
+  v_tasks := public.monthly_tasks_json(p.id, v_subjects);
+  if not (v_tasks->>'eligible')::boolean then
+    raise exception 'لسه ما خلصتش مهام الشهر: محاضرة على الأقل في كل مادة مختارة و4 محاضرات إجمالًا';
+  end if;
+  begin
+    insert into public.monthly_exam_attempts(
+      user_id, month_key, subject, model_no, score, total, duration_sec)
+    values (p.id, v_month, p_subject, p_model, p_score, p_total,
+      greatest(0, coalesce(p_duration, 0)));
+  exception when unique_violation then
+    raise exception 'انت امتحنت النموذج ده قبل كده، المحاولة مرة واحدة بس لكل نموذج';
+  end;
+  select r.rank into v_rank from (
+    select user_id, row_number() over (
+      order by sum(score) desc, sum(duration_sec) asc, min(created_at) asc) as rank
+    from public.monthly_exam_attempts where month_key = v_month
+    group by user_id) r where r.user_id = p.id;
+  return jsonb_build_object('score', p_score, 'total', p_total,
+    'rank', v_rank, 'monthKey', v_month);
+end $$;
+
+-- ---------- توزيع جوائز الدورة على أول 111 (مرة واحدة لكل دورة) ----------
+create or replace function public.admin_distribute_monthly_prizes(p_month int default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_month int := coalesce(p_month, public.current_month_key());
+  r record;
+  v_count int := 0;
+  v_prize text;
+  v_prize_name text;
+begin
+  if not public.is_admin() then raise exception 'دي صفحة الإدارة بس'; end if;
+  if coalesce((select value = 'true' from public.settings
+               where key = 'monthly_prizes_' || v_month), false) then
+    return jsonb_build_object('alreadyDistributed', true, 'distributed', 0, 'monthKey', v_month);
+  end if;
+  for r in
+    select a.user_id,
+      row_number() over (order by sum(a.score) desc,
+        sum(a.duration_sec) asc, min(a.created_at) asc) as rank
+    from public.monthly_exam_attempts a
+    join public.profiles pr on pr.id = a.user_id
+    where a.month_key = v_month and not pr.banned
+      and not exists (select 1 from public.monthly_exam_attempts x
+                      where x.user_id = a.user_id and x.month_key = v_month
+                        and x.prize_distributed)
+    group by a.user_id
+    order by sum(a.score) desc, sum(a.duration_sec) asc, min(a.created_at) asc
+    limit 111
+  loop
+    v_prize := case when r.rank = 1 then 'gamda1'
+                    when r.rank between 2 and 11 then 'premium'
+                    else 'normal' end;
+    v_prize_name := case v_prize when 'gamda1' then 'الجامدة أوي'
+                                 when 'premium' then 'المميزة' else 'العادية' end;
+    perform public.activate_package(r.user_id, v_prize);
+    update public.monthly_exam_attempts
+       set prize_package = v_prize, prize_distributed = true
+     where user_id = r.user_id and month_key = v_month;
+    perform public.notify(r.user_id, 'exam', 'مبروك! كسبت في الامتحان الشهري 🏆',
+      'مركزك ' || r.rank || ' وكسبت الباقة ' || v_prize_name || ' مجانًا، اتفعّلت على حسابك');
+    v_count := v_count + 1;
+  end loop;
+  insert into public.settings(key, value)
+  values ('monthly_prizes_' || v_month, 'true')
+  on conflict (key) do update set value = 'true';
+  return jsonb_build_object('alreadyDistributed', false,
+    'distributed', v_count, 'monthKey', v_month);
+end $$;
+
+-- ---------- إحصائيات الإدارة: محاولات الامتحان الشهري ----------
+create or replace function public.admin_stats() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'دي صفحة الإدارة بس'; end if;
+  return jsonb_build_object(
+    'settings', jsonb_build_object(
+      'paymentWalletNumber',(select value from public.settings where key='payment_wallet_number'),
+      'competitionPrize',(select value from public.settings where key='competition_prize')),
+    'stats', jsonb_build_object(
+      'users',(select count(*) from public.profiles),
+      'verified',(select count(*) from public.profiles where whatsapp_verified),
+      'banned',(select count(*) from public.profiles where banned),
+      'withPackage',(select count(*) from public.profiles where package_code is not null),
+      'rechargePending',(select count(*) from public.recharge_requests where status='pending'),
+      'rechargeApproved',(select count(*) from public.recharge_requests where status='approved'),
+      'rechargeApprovedValue',(select coalesce(sum(amount),0) from public.recharge_requests where status='approved'),
+      'supportOpen',(select count(*) from public.support_messages where sender='student' and not is_read),
+      'notifications',(select count(*) from public.notifications),
+      'lessons',(select count(*) from public.lessons),
+      'competitions',(select count(*) from public.competitions),
+      'magicPending',(select count(*) from public.magic_claims where status='pending'),
+      'progressDone',(select count(*) from public.progress),
+      'examAttempts',(select count(*) from public.exam_attempts),
+      'monthlyAttempts',(select count(*) from public.monthly_exam_attempts),
+      'treasureOpens',(select count(*) from public.treasure_opens)));
+end $$;
+
+grant execute on function
+  public.set_chosen_subjects(jsonb),
+  public.monthly_leaderboard(int),
+  public.submit_monthly_exam(text,int,int,int,int),
+  public.admin_distribute_monthly_prizes(int),
+  public.current_month_key()
+to authenticated;

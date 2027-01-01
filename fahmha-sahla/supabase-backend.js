@@ -113,6 +113,7 @@ async function supabaseApi(path, opts = {}) {
       data: { name: String(b.name || '').trim(), phone, grade: Number(b.grade),
               track: Number(b.grade) === 1 ? '' : String(b.track || ''),
               specialization: Number(b.grade) === 2 ? String(b.specialization || '') : '',
+              chosen_subjects: JSON.stringify(Array.isArray(b.chosenSubjects) ? b.chosenSubjects : []),
               invite_code: String(b.inviteCode || '') } } }, false);
     if (data && data.access_token) { sbSaveSession(data); return { session: true, message: 'أهلًا بيك في فهمها سهلة 🎉' }; }
     return { message: 'بعتنا رمز تأكيد على بريدك، دخّله هنا وبس. رقمك اتسجل ومينفعش يتكرر في حسابين.' };
@@ -150,12 +151,21 @@ async function supabaseApi(path, opts = {}) {
   if (p === '/api/progress/complete')
     return sbRpc('complete_stage', { p_subject: b.subject, p_stage: Number(b.stage) });
   if (p === '/api/magic-box/claim') return sbRpc('claim_magic');
+  if (p === '/api/profile/subjects')
+    return sbRpc('set_chosen_subjects', { p_subjects: b.chosenSubjects || [] });
+  if (p === '/api/monthly-exam') return sbRpc('monthly_leaderboard', { p_month: null });
+  if (p === '/api/monthly-exam/submit')
+    return sbRpc('submit_monthly_exam', { p_subject: b.subject, p_model: Number(b.model),
+      p_score: Number(b.score), p_total: Number(b.total), p_duration: Number(b.duration) || 0 });
   if (p === '/api/exam') return sbRpc('exam_leaderboard');
   if (p === '/api/exam/submit')
     return sbRpc('submit_exam', { p_score: Number(b.score), p_total: Number(b.total),
       p_duration: Number(b.duration) || 0 });
   if (p === '/api/treasure/open') return sbRpc('open_treasure');
   if (p === '/api/admin/exam-prizes') return sbRpc('admin_distribute_exam_prizes');
+  if (p === '/api/admin/monthly-exam-prizes')
+    return sbRpc('admin_distribute_monthly_prizes',
+      { p_month: (b.monthKey === undefined || b.monthKey === null) ? null : Number(b.monthKey) });
   if (p === '/api/competitions') {
     const [competitions, leaderboard] = await Promise.all([
       sbSelect('competitions', 'select=*&order=id.desc&limit=20'), sbRpc('leaderboard')]);
@@ -183,7 +193,8 @@ async function supabaseApi(path, opts = {}) {
     const body = String(b.body || '').trim();
     if (!body) throw new Error('اكتب رسالة صح');
     const reply = assistantReply(body, { name: meData.user.name, grade: meData.user.grade,
-      track: meData.user.track, specialization: meData.user.specialization, invite_code: meData.user.inviteCode });
+      track: meData.user.track, specialization: meData.user.specialization,
+      chosenSubjects: meData.user.chosenSubjects, invite_code: meData.user.inviteCode });
     await sbFetch('/rest/v1/assistant_messages', { method: 'POST', body: [
       { user_id: meData.user.id, sender: 'student', body },
       { user_id: meData.user.id, sender: 'assistant', body: reply }] });
