@@ -18,6 +18,22 @@ const TRACKS = { ...TRACKS_BY_GRADE[2], ...TRACKS_BY_GRADE[3] };
 const gradeName = g => ['','أولى بكالوريا','تانية بكالوريا','تالتة ثانوي'][g] || '';
 const trackName = (grade, track) => (TRACKS_BY_GRADE[grade] || {})[track] || TRACKS[track] || track || '';
 const STAGES_PER_SUBJECT = 8;
+const EXAM_REQUIRED_LECTURES = 8; // محاضرات لازم تخلص قبل الامتحان الشامل
+const TREASURE_COST = 100;
+// جدول الكنز: [النقاط, الاحتمال %] — المجموع 100% (5=50% و50=3%)
+const TREASURE_TABLE = [[5,50],[10,20],[15,12],[20,8],[25,4],[30,2],[40,1],[50,3]];
+function rollTreasure(rand = Math.random()) {
+  let acc = 0;
+  for (const [points, pct] of TREASURE_TABLE) { acc += pct; if (rand * 100 < acc) return points; }
+  return TREASURE_TABLE[TREASURE_TABLE.length - 1][0];
+}
+// جوائز الامتحان الشامل: 111 رابح
+function examPrizeForRank(rank) {
+  if (rank === 1) return 'gamda1';
+  if (rank >= 2 && rank <= 11) return 'premium';
+  if (rank >= 12 && rank <= 111) return 'normal';
+  return null;
+}
 const SPECIALIZATIONS = {
   medicine: ['الفيزياء','الرياضيات'],
   engineering: ['الكيمياء','البرمجة والذكاء الاصطناعي'],
@@ -40,10 +56,13 @@ const DB_KEY = 'fahmha_pages_db_v1';
 function freshDb() {
   return { seq: 1, sessionUserId: null, users: [], notifications: [], recharge: [], support: [],
     assistant: [], progress: [], magic: [], lessons: [], competitions: [],
+    examAttempts: [], treasureOpens: [], examPrizesDistributed: false,
     settings: { paymentWalletNumber: '01093428413', competitionPrize: '' } };
 }
 let DB;
 try { DB = JSON.parse(localStorage.getItem(DB_KEY)) || freshDb(); } catch { DB = freshDb(); }
+DB.examAttempts = DB.examAttempts || []; DB.treasureOpens = DB.treasureOpens || [];
+DB.examPrizesDistributed = !!DB.examPrizesDistributed;
 function saveDb() { localStorage.setItem(DB_KEY, JSON.stringify(DB)); }
 const nextId = () => DB.seq++;
 const nowIso = () => new Date().toISOString();
@@ -173,6 +192,14 @@ async function localRecharge(fd) {
 }
 function requireUser() { const u = currentUser(); if (!u) throw new Error('سجل دخول الأول'); if (u.banned) throw new Error('حسابك محظور، كلّم خدمة العملاء'); return u; }
 function requireAdmin() { const u = requireUser(); if (u.role !== 'admin') throw new Error('دي صفحة الإدارة بس'); return u; }
+function rankedExamAttempts() {
+  return [...DB.examAttempts]
+    .filter(a => { const u = userById(a.user_id); return u && !u.banned; })
+    .sort((a, b) => b.score - a.score || a.duration - b.duration ||
+      String(a.created_at).localeCompare(String(b.created_at)))
+    .map((a, i) => ({ ...a, rank: i + 1, name: userById(a.user_id)?.name || '',
+      prize: examPrizeForRank(i + 1) }));
+}
 async function localApi(path, opts = {}) {
   const method = opts.method || 'GET';
   const b = opts.body ? JSON.parse(opts.body) : {};
@@ -281,6 +308,48 @@ async function localApi(path, opts = {}) {
       leaderboard: DB.users.filter(u => u.role === 'student' && !u.banned)
         .sort((a, b2) => b2.points - a.points).slice(0, 20).map(u => ({ name: u.name, points: u.points })) };
   }
+  if (p === '/api/exam') {
+    const u = requireUser();
+    const completed = DB.progress.filter(pr => pr.user_id === u.id).length;
+    const ranked = rankedExamAttempts();
+    const mine = ranked.find(a => a.user_id === u.id);
+    return { completed, required: EXAM_REQUIRED_LECTURES,
+      eligible: completed >= EXAM_REQUIRED_LECTURES,
+      prizesDistributed: DB.examPrizesDistributed,
+      myAttempt: mine ? { score: mine.score, total: mine.total, duration: mine.duration,
+        rank: mine.rank, prizePackage: mine.prize_package || null,
+        prizeDistributed: !!mine.prize_distributed } : null,
+      leaderboard: ranked.slice(0, 111).map(a => ({ rank: a.rank, name: a.name,
+        score: a.score, total: a.total, duration: a.duration, prize: a.prize })) };
+  }
+  if (p === '/api/exam/submit' && method === 'POST') {
+    const u = requireUser();
+    const score = Number(b.score), total = Number(b.total), duration = Math.max(0, Number(b.duration) || 0);
+    if (!Number.isInteger(total) || total <= 0 || !Number.isInteger(score) || score < 0 || score > total)
+      throw new Error('نتيجة غير صحيحة');
+    const completed = DB.progress.filter(pr => pr.user_id === u.id).length;
+    if (completed < EXAM_REQUIRED_LECTURES)
+      throw new Error('لازم تخلص 8 محاضرات الأول عشان تخش الامتحان الشامل');
+    if (DB.examAttempts.some(a => a.user_id === u.id))
+      throw new Error('انت امتحنت الامتحان الشامل قبل كده، المحاولة مرة واحدة بس');
+    DB.examAttempts.push({ user_id: u.id, score, total, duration,
+      prize_package: null, prize_distributed: false, created_at: nowIso() });
+    saveDb();
+    const mine = rankedExamAttempts().find(a => a.user_id === u.id);
+    return { score, total, rank: mine ? mine.rank : null };
+  }
+  if (p === '/api/treasure/open' && method === 'POST') {
+    const u = requireUser();
+    if (u.points < TREASURE_COST)
+      throw new Error(`محتاج ${TREASURE_COST} نقطة عشان تفتح الكنز، نقاطك دلوقتي ${u.points}`);
+    const reward = rollTreasure();
+    u.points = u.points - TREASURE_COST + reward;
+    DB.treasureOpens.push({ id: nextId(), user_id: u.id, cost: TREASURE_COST,
+      reward, balance_after: u.points, created_at: nowIso() });
+    notify(u.id, 'treasure', 'فتحت الكنز 🪙', `كسبت ${reward} نقطة، رصيدك بقى ${u.points} نقطة`);
+    saveDb();
+    return { reward, balance: u.points, cost: TREASURE_COST };
+  }
   if (p === '/api/recharge' && method === 'GET') {
     const u = requireUser();
     return { paymentWalletNumber: DB.settings.paymentWalletNumber,
@@ -336,7 +405,8 @@ async function localApi(path, opts = {}) {
       notifications: DB.notifications.length, lessons: DB.lessons.length,
       competitions: DB.competitions.length,
       magicPending: DB.magic.filter(c => c.status === 'pending').length,
-      progressDone: DB.progress.length } };
+      progressDone: DB.progress.length, examAttempts: DB.examAttempts.length,
+      treasureOpens: DB.treasureOpens.length } };
   }
   if (p === '/api/admin/users') { requireAdmin(); return { users: DB.users }; }
   if (p === '/api/admin/recharge') {
@@ -412,6 +482,23 @@ async function localApi(path, opts = {}) {
       notify(target.id, 'package', 'باقتك اتفعّلت ✅', `باقة ${PACKAGES[b.packageCode].name} بقت شغالة على كل مواد صفك`);
     } else { target.package_code = null; target.package_until = null; }
     saveDb(); return { ok: true };
+  }
+  if (p === '/api/admin/exam-prizes' && method === 'POST') {
+    requireAdmin();
+    if (DB.examPrizesDistributed) return { alreadyDistributed: true, distributed: 0 };
+    let distributed = 0;
+    for (const a of rankedExamAttempts().slice(0, 111)) {
+      const attempt = DB.examAttempts.find(x => x.user_id === a.user_id);
+      if (!attempt || attempt.prize_distributed || !a.prize) continue;
+      attempt.prize_package = a.prize; attempt.prize_distributed = true;
+      activatePackage(userById(a.user_id), a.prize);
+      notify(a.user_id, 'exam', 'مبروك! كسبت في الامتحان الشامل 🏆',
+        `مركزك ${a.rank} وكسبت الباقة ${PACKAGES[a.prize].name} مجانًا، اتفعّلت على حسابك`);
+      distributed++;
+    }
+    DB.examPrizesDistributed = true;
+    saveDb();
+    return { alreadyDistributed: false, distributed };
   }
   if (p === '/api/admin/settings' && method === 'POST') {
     requireAdmin();
@@ -647,6 +734,8 @@ function renderShell() {
   if (view === 'packages') load(renderPackages);
   if (view === 'notifications') load(renderNotifications);
   if (view === 'competition') load(renderCompetition);
+  if (view === 'exam') load(renderExam);
+  if (view === 'treasure') load(renderTreasure);
   if (view === 'admin') load(renderAdmin);
 }
 function homeHtml() {
@@ -677,9 +766,10 @@ function homeHtml() {
   </section>` : ''}
   <section class="quick anim" style="animation-delay:120ms">
     <button onclick="document.getElementById('subjects').scrollIntoView({behavior:'smooth'})"><span>📖</span>محاضراتي</button>
-    <button onclick="go('competition')"><span>📝</span>امتحانات ومسابقة</button>
+    <button onclick="go('exam')"><span>📝</span>امتحن</button>
+    <button onclick="go('treasure')"><span>🪙</span>الكنز</button>
+    <button onclick="go('competition')"><span>🏆</span>مسابقة</button>
     <button onclick="go('assistant')"><span>🤖</span>المساعد</button>
-    <button onclick="go('support')"><span>💬</span>خدمة العملاء</button>
   </section>
   <div class="section-head" id="subjects"><h2>موادك الدراسية</h2><span class="small">${u.subjects.length} مواد</span></div>
   <section class="subjects-grid">
@@ -692,6 +782,22 @@ function homeHtml() {
         <div class="progressbar slim"><i style="width:${done / catalog.stagesPerSubject * 100}%"></i></div>
         <button class="btn" onclick="openSubject(${jsq(s)})">ابدأ الآن ←</button></article>`;
     }).join('')}
+  </section>
+  <section class="exam-banner anim">
+    <div class="magic-art">📝</div>
+    <div style="flex:1"><h3>امتحن — الامتحان الشامل 🏆</h3>
+      <p>خلّص ${EXAM_REQUIRED_LECTURES} محاضرات وخش الامتحان الشامل. 111 رابح: الأول الباقة الجامدة أوي، و10 بعده المميزة، و100 بعدهم العادية — كلها مجانًا.</p>
+      <p class="small">خلصت <b>${Math.min(me.progress.length, EXAM_REQUIRED_LECTURES)} من ${EXAM_REQUIRED_LECTURES} محاضرات</b></p>
+      <div class="progressbar slim"><i style="width:${Math.min(100, me.progress.length / EXAM_REQUIRED_LECTURES * 100)}%"></i></div></div>
+    <button class="btn" onclick="go('exam')">${me.progress.length >= EXAM_REQUIRED_LECTURES ? 'امتحن دلوقتي 📝' : 'شوف الشروط'}</button>
+  </section>
+  <section class="treasure-banner anim">
+    <div class="magic-art">🪙</div>
+    <div style="flex:1"><h3>كنز النقاط</h3>
+      <p>كل محاضرة تخلصها بـ10 نقاط. اجمع ${TREASURE_COST} نقطة وافتح الكنز واكسب من 5 لـ50 نقطة.</p>
+      <p class="small">نقاطك: <b>⭐ ${u.points} من ${TREASURE_COST}</b></p>
+      <div class="progressbar slim gold"><i style="width:${Math.min(100, u.points / TREASURE_COST * 100)}%"></i></div></div>
+    <button class="btn gold" onclick="go('treasure')">${u.points >= TREASURE_COST ? 'افتح الكنز 🪙' : 'شوف الكنز'}</button>
   </section>
   <section class="magic-banner anim">
     <div class="magic-art">🎁</div>
@@ -810,6 +916,156 @@ async function renderCompetition() {
     <h4>الترتيب بالنقاط</h4>
     ${d.leaderboard.length ? d.leaderboard.map((s, i) => `<div class="stage"><span class="stage-num">${i + 1}</span><span style="flex:1">${esc(s.name)}</span><b>⭐ ${s.points}</b></div>`).join('') : '<p class="small">لسه مفيش نقاط — كمّل أول مرحلة وابقى الأول.</p>'}
     <button class="btn" onclick="go('home')">روح كمّل مرحلة ▶</button></div>`;
+}
+
+// ===== امتحن: الامتحان الشامل =====
+let examState = null;
+function examPrizesHtml() {
+  return `<div class="prizes">
+    <div class="prize gold-prize"><span>🥇</span><b>المركز الأول</b><small>الباقة الجامدة أوي مجانًا</small></div>
+    <div class="prize"><span>🥈</span><b>المراكز 2 – 11</b><small>10 رابحين: الباقة المميزة مجانًا</small></div>
+    <div class="prize"><span>🥉</span><b>المراكز 12 – 111</b><small>100 رابح: الباقة العادية مجانًا</small></div>
+  </div><p class="small center">عدد الرابحين 111 — الجوائز بتتوزع من الإدارة بعد قفل الامتحان.</p>`;
+}
+async function renderExam() {
+  const d = await api('/api/exam');
+  const done = Math.min(d.completed, d.required);
+  let action = '';
+  if (d.myAttempt) {
+    action = `<div class="card center"><h3>نتيجتك في الامتحان الشامل 🎉</h3>
+      <div class="price">${d.myAttempt.score} / ${d.myAttempt.total}</div>
+      <p>مركزك الحالي: <b>${d.myAttempt.rank || '—'}</b>${d.myAttempt.prizePackage ? ` — جائزتك: الباقة ${esc(PACKAGES[d.myAttempt.prizePackage]?.name || d.myAttempt.prizePackage)} ${d.myAttempt.prizeDistributed ? 'اتفعّلت ✅' : '(هتتفعّل مع توزيع الجوائز)'}` : ''}</p>
+      <p class="small">المحاولة مرة واحدة بس، والترتيب بيتحرك مع دخول طلاب جداد لحد توزيع الجوائز.</p></div>`;
+  } else if (d.eligible) {
+    action = `<div class="card center"><h3>انت جاهز للامتحان الشامل ✅</h3>
+      <p class="small">أسئلة من كل موادك، بوقت محدد وتصحيح فوري. المحاولة مرة واحدة بس، فخش وانت مركز.</p>
+      <button class="btn big" onclick="startExam()">ابدأ الامتحان الشامل 📝</button></div>`;
+  } else {
+    action = `<div class="card center"><h3>🔒 الامتحان الشامل لسه مقفول</h3>
+      <p>الشرط: تخلص <b>${d.required} محاضرات</b> الأول (4 محاضرات كل شهر × شهرين).</p>
+      <p class="small">فاضلك ${d.required - d.completed} محاضرة وتفتح الامتحان.</p>
+      <button class="btn" onclick="go('home')">روح كمّل محاضراتك ▶</button></div>`;
+  }
+  document.getElementById('page').innerHTML = `
+  <section class="continue-card anim"><div class="continue-text"><small>امتحن</small>
+    <h2>📝 الامتحان الشامل</h2>
+    <small>خلصت ${done} من ${d.required} محاضرات</small>
+    <div class="progressbar"><i style="width:${done / d.required * 100}%"></i></div>
+    <small>${d.eligible ? 'الامتحان مفتوح لك ✅' : 'كمّل محاضراتك عشان يفتح لك'}</small></div>
+    <div class="continue-art">🏆</div></section>
+  <section class="card anim"><h3 style="margin-top:0">🎁 جوائز الامتحان الشامل</h3>${examPrizesHtml()}</section>
+  <div id="examArea">${action}</div>
+  <section class="card anim"><h3 style="margin-top:0">🏆 ترتيب الامتحان الشامل</h3>
+    ${d.leaderboard.length ? d.leaderboard.map(a => `<div class="stage">
+      <span class="stage-num">${a.rank}</span>
+      <span style="flex:1"><b>${esc(a.name)}</b><br><small class="small">${a.prize ? 'جائزته: الباقة ' + esc(PACKAGES[a.prize]?.name || a.prize) + ' مجانًا' : ''}</small></span>
+      <b>${a.score} / ${a.total}</b></div>`).join('')
+      : '<p class="small">لسه محدش امتحن — كن أول واحد في الترتيب.</p>'}
+  </section>`;
+}
+function startExam() {
+  const qs = [];
+  for (const subject of me.user.subjects)
+    for (const [q, opts, correct] of questionsFor(subject)) qs.push({ subject, q, opts, correct });
+  const limitSec = qs.length * 60;
+  examState = { qs, startedAt: Date.now(), limitSec, timer: null, submitted: false };
+  document.getElementById('examArea').innerHTML = `
+  <form class="card anim" id="examForm">
+    <div class="exam-head"><h3 style="margin:0">الامتحان الشامل — ${qs.length} سؤال</h3>
+      <span class="badge warn" id="examTimer">⏱ ${Math.floor(limitSec / 60)}:00</span></div>
+    <p class="small">جاوب على كل الأسئلة وبعدين دوس سلّم. لو الوقت خلص، الامتحان هيتسلم لوحده.</p>
+    ${qs.map((item, qi) => `<div class="quiz-q"><b>${qi + 1}. [${esc(item.subject)}] ${esc(item.q)}</b>
+      ${item.opts.map((o, oi) => `<label class="quiz-opt"><input type="radio" name="eq${qi}" value="${oi}"> ${esc(o)}</label>`).join('')}
+    </div>`).join('')}
+    <button class="btn big" style="width:100%">سلّم الامتحان ✅</button>
+  </form>`;
+  document.getElementById('examForm').onsubmit = e => { e.preventDefault(); submitExam(); };
+  examState.timer = setInterval(() => {
+    const left = limitSec - Math.floor((Date.now() - examState.startedAt) / 1000);
+    const el = document.getElementById('examTimer');
+    if (!el) { clearInterval(examState.timer); return; }
+    el.textContent = `⏱ ${Math.max(0, Math.floor(left / 60))}:${String(Math.max(0, left % 60)).padStart(2, '0')}`;
+    if (left <= 0) submitExam();
+  }, 500);
+  document.getElementById('examArea').scrollIntoView({ behavior: 'smooth' });
+}
+async function submitExam() {
+  if (!examState || examState.submitted) return;
+  examState.submitted = true;
+  clearInterval(examState.timer);
+  const form = document.getElementById('examForm');
+  const fd = form ? new FormData(form) : new FormData();
+  let score = 0;
+  examState.qs.forEach((item, qi) => {
+    if (fd.get('eq' + qi) !== null && Number(fd.get('eq' + qi)) === item.correct) score++;
+  });
+  const duration = Math.floor((Date.now() - examState.startedAt) / 1000);
+  const total = examState.qs.length;
+  try {
+    const r = await api('/api/exam/submit', { method: 'POST',
+      body: JSON.stringify({ score, total, duration }) });
+    toast(`جبت ${r.score} من ${r.total} — مركزك ${r.rank} 🏆`);
+    examState = null;
+    me = await api('/api/me');
+    renderExam();
+  } catch (e) { examState.submitted = false; toast(e.message); }
+}
+// ===== كنز النقاط =====
+async function renderTreasure() {
+  me = await api('/api/me');
+  const pts = me.user.points;
+  document.getElementById('page').innerHTML = `
+  <section class="continue-card treasure-hero anim"><div class="continue-text"><small>كنز النقاط</small>
+    <h2>🪙 افتح الكنز واكسب نقاط</h2>
+    <small>رصيدك: ⭐ ${pts} نقطة — فتح الكنز بيكلف ${TREASURE_COST} نقطة ويرجع لك من 5 لـ50 نقطة.</small>
+    <div class="progressbar"><i style="width:${Math.min(100, pts / TREASURE_COST * 100)}%"></i></div>
+    <small>${pts >= TREASURE_COST ? 'تقدر تفتح الكنز دلوقتي ✅' : `فاضلك ${TREASURE_COST - pts} نقطة — كل محاضرة تخلصها بـ10 نقاط`}</small></div>
+    <div class="continue-art" id="treasureArt">🪙</div></section>
+  <section class="card center anim">
+    <div class="treasure-chest" id="treasureChest">🧰</div>
+    <div id="treasureResult">${pts >= TREASURE_COST
+      ? '<p>الكنز مستنيك! دوس افتح وجرّب حظك.</p>'
+      : `<p class="small">اجمع ${TREASURE_COST} نقطة الأول من إكمال المحاضرات.</p>`}</div>
+    <button class="btn big gold" id="treasureBtn" ${pts < TREASURE_COST ? 'disabled' : ''}
+      onclick="openTreasure()">افتح الكنز بـ${TREASURE_COST} نقطة 🪙</button>
+    <button class="btn ghost" onclick="go('home')">كمّل محاضرات واجمع نقاط ▶</button>
+  </section>
+  <section class="card anim"><h3 style="margin-top:0">🎲 احتمالات الكنز</h3>
+    ${TREASURE_TABLE.map(([points, pct]) => `<div class="stage">
+      <span class="stage-num">⭐</span><span style="flex:1"><b>${points} نقطة</b></span>
+      <span class="badge">${pct}٪</span></div>`).join('')}
+    <p class="small">النتيجة عشوائية وبتتحسب في السيرفر، وكل فتحة بتتسجل في حسابك.</p>
+  </section>`;
+}
+async function openTreasure() {
+  const btn = document.getElementById('treasureBtn');
+  const chest = document.getElementById('treasureChest');
+  const box = document.getElementById('treasureResult');
+  if (btn) btn.disabled = true;
+  if (chest) chest.classList.add('shaking');
+  if (box) box.innerHTML = '<p>الكنز بيفتح… 🪙✨</p>';
+  try {
+    const r = await api('/api/treasure/open', { method: 'POST', body: '{}' });
+    await new Promise(res => setTimeout(res, 1100));
+    if (chest) { chest.classList.remove('shaking'); chest.textContent = '🎉'; }
+    if (box) box.innerHTML = `<div class="price">+${r.reward} نقطة ⭐</div>
+      <p>مبروك! رصيدك بقى <b>${r.balance} نقطة</b>.</p>`;
+    toast(`كسبت ${r.reward} نقطة من الكنز 🪙`);
+    me = await api('/api/me');
+    setTimeout(() => { if (view === 'treasure') renderTreasure(); }, 2600);
+  } catch (e) {
+    if (chest) chest.classList.remove('shaking');
+    if (btn) btn.disabled = false;
+    toast(e.message);
+  }
+}
+async function distributeExamPrizes() {
+  if (!confirm('توزيع جوائز الامتحان الشامل على أول 111 وتفعيل باقاتهم؟ التوزيع بيحصل مرة واحدة بس ومينفعش يتعاد.')) return;
+  try {
+    const r = await api('/api/admin/exam-prizes', { method: 'POST', body: '{}' });
+    toast(r.alreadyDistributed ? 'جوائز الامتحان اتوزعت قبل كده' : `اتوزعت الجوائز على ${r.distributed} رابح 🏆`);
+    renderAdmin();
+  } catch (e) { toast(e.message); }
 }
 async function renderPackages() {
   const mine = await api('/api/recharge');
@@ -936,7 +1192,8 @@ async function renderAdmin() {
   const statCards = [['الطلاب', s.users], ['مؤكدين', s.verified], ['محظورين', s.banned], ['معاهم باقة', s.withPackage],
     ['طلبات شحن مستنية', s.rechargePending], ['شحن مقبول', s.rechargeApproved], ['قيمة المقبول (جنيه)', s.rechargeApprovedValue],
     ['رسائل دعم غير مقروءة', s.supportOpen], ['إشعارات', s.notifications], ['محاضرات مضافة', s.lessons],
-    ['مسابقات', s.competitions], ['صندوق سحري مستني', s.magicPending], ['مراحل مكتملة', s.progressDone]];
+    ['مسابقات', s.competitions], ['صندوق سحري مستني', s.magicPending], ['مراحل مكتملة', s.progressDone],
+    ['محاولات الامتحان الشامل', s.examAttempts ?? 0], ['فتحات الكنز', s.treasureOpens ?? 0]];
   document.getElementById('page').innerHTML = `
   <div class="hero"><h1>لوحة الإدارة 🛠️</h1><p>كل إحصائيات وطلبات فهمها سهلة في مكان واحد</p></div>
   <div class="grid">${statCards.map(([k, v], i) => `<div class="card subject" style="animation-delay:${i * 40}ms"><div class="small">${k}</div><div class="price">${v}</div></div>`).join('')}</div>
@@ -944,6 +1201,9 @@ async function renderAdmin() {
     <form id="settingsForm"><div class="field"><label>رقم محفظة الدفع</label><input name="paymentWalletNumber" value="${esc(statsD.settings.paymentWalletNumber)}"></div>
     <div class="field"><label>جائزة المسابقة الأسبوعية</label><input name="competitionPrize" value="${esc(statsD.settings.competitionPrize)}" placeholder="مثال: باقة مميزة مجانًا"></div>
     <button class="btn">احفظ الإعدادات</button></form></div>
+  <div class="card"><h3 style="margin-top:0">🏆 جوائز الامتحان الشامل (امتحن)</h3>
+    <p class="small">111 رابح: الأول الجامدة أوي، مراكز 2–11 المميزة، مراكز 12–111 العادية — كلها مجانًا وبتتفعّل على حساباتهم مع إشعار. التوزيع مرة واحدة بس.</p>
+    <button class="btn" onclick="distributeExamPrizes()">وزّع جوائز الامتحان الشامل</button></div>
   <div class="card"><h3 style="margin-top:0">طلبات شحن الباقات</h3>
     ${rechargeD.requests.length ? rechargeD.requests.map(r => `<div class="stage" style="flex-wrap:wrap">
       <span style="flex:1"><b>${esc(r.name)}</b> (${esc(r.email)})<br><span class="small">${esc(catalog.packages.find(p => p.code === r.package_code)?.name || r.package_code)} — ${r.amount} جنيه — حوّل من ${esc(r.sender_phone)}${r.duplicate_of ? ' — ⚠️ نفس السكرين شوت اتبعت قبل كده (طلب #' + r.duplicate_of + ')' : ''}</span></span>

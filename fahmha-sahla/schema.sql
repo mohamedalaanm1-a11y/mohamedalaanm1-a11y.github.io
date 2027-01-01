@@ -120,6 +120,30 @@ insert into public.settings(key, value) values
   ('payment_wallet_number','01093428413'), ('competition_prize','')
 on conflict (key) do nothing;
 
+
+create table if not exists public.exam_attempts (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  score int not null check (score >= 0),
+  total int not null check (total > 0 and score <= total),
+  duration_sec int not null default 0 check (duration_sec >= 0),
+  prize_package text check (prize_package in ('normal','premium','gamda1')),
+  prize_distributed boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.treasure_opens (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  cost int not null default 100,
+  reward int not null,
+  balance_after int not null,
+  created_at timestamptz not null default now()
+);
+
+insert into public.settings(key, value) values ('exam_prizes_distributed','false')
+on conflict (key) do nothing;
+
+
 -- أكواد واتساب: تُصدر لاحقًا من Edge Function بمزود رسمي،
 -- وتتحفظ hashed بس. مفيش وصول مباشر للجدول ده من الموقع.
 create table if not exists public.whatsapp_codes (
@@ -261,6 +285,8 @@ alter table public.lessons enable row level security;
 alter table public.competitions enable row level security;
 alter table public.settings enable row level security;
 alter table public.whatsapp_codes enable row level security;
+alter table public.exam_attempts enable row level security;
+alter table public.treasure_opens enable row level security;
 -- whatsapp_codes: لا سياسات = لا وصول من الموقع، RPC/Edge Function بس
 
 create policy "profiles: own or admin read" on public.profiles
@@ -289,6 +315,11 @@ create policy "magic: own or admin read" on public.magic_claims
 create policy "lessons: public read" on public.lessons for select using (true);
 create policy "competitions: public read" on public.competitions for select using (true);
 create policy "settings: public read" on public.settings for select using (true);
+create policy "exam: own or admin read" on public.exam_attempts
+  for select using (user_id = auth.uid() or public.is_admin());
+create policy "treasure: own or admin read" on public.treasure_opens
+  for select using (user_id = auth.uid() or public.is_admin());
+-- exam_attempts/treasure_opens: مفيش كتابة مباشرة، RPC بس
 
 -- ---------- Storage: سكرين شوت الشحن (خاص) ----------
 insert into storage.buckets(id,name,public) values ('screenshots','screenshots',false)
@@ -446,7 +477,9 @@ begin
       'lessons',(select count(*) from public.lessons),
       'competitions',(select count(*) from public.competitions),
       'magicPending',(select count(*) from public.magic_claims where status='pending'),
-      'progressDone',(select count(*) from public.progress)));
+      'progressDone',(select count(*) from public.progress),
+      'examAttempts',(select count(*) from public.exam_attempts),
+      'treasureOpens',(select count(*) from public.treasure_opens)));
 end $$;
 
 create or replace function public.admin_decide_recharge(p_id bigint, p_approve boolean, p_note text default '')
@@ -574,6 +607,130 @@ begin
   return jsonb_build_object('sent',v_sent);
 end $$;
 
+-- ترتيب الامتحان الشامل + حالة الطالب
+create or replace function public.exam_leaderboard() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare v_completed int; v_mine public.exam_attempts; v_rank int;
+begin
+  if auth.uid() is null then raise exception 'سجل دخول الأول'; end if;
+  select count(*) into v_completed from public.progress where user_id = auth.uid();
+  select * into v_mine from public.exam_attempts where user_id = auth.uid();
+  select r.rank into v_rank from (
+    select user_id, row_number() over (order by score desc, duration_sec asc, created_at asc) as rank
+    from public.exam_attempts) r where r.user_id = auth.uid();
+  return jsonb_build_object(
+    'completed', v_completed,
+    'required', 8,
+    'eligible', v_completed >= 8,
+    'prizesDistributed', coalesce((select value = 'true' from public.settings
+                                    where key = 'exam_prizes_distributed'), false),
+    'myAttempt', case when v_mine.user_id is null then null else jsonb_build_object(
+      'score', v_mine.score, 'total', v_mine.total, 'duration', v_mine.duration_sec,
+      'rank', v_rank, 'prizePackage', v_mine.prize_package,
+      'prizeDistributed', v_mine.prize_distributed) end,
+    'leaderboard', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'rank', r.rank, 'name', r.name, 'score', r.score, 'total', r.total,
+        'duration', r.duration_sec,
+        'prize', case when r.rank = 1 then 'gamda1'
+                      when r.rank between 2 and 11 then 'premium'
+                      when r.rank between 12 and 111 then 'normal' end)
+        order by r.rank)
+      from (select a.*, p.name,
+              row_number() over (order by a.score desc, a.duration_sec asc, a.created_at asc) as rank
+            from public.exam_attempts a join public.profiles p on p.id = a.user_id
+            where not p.banned) r
+      where r.rank <= 111), '[]'::jsonb));
+end $$;
+
+-- تسليم الامتحان الشامل: شرط 8 محاضرات + محاولة واحدة
+create or replace function public.submit_exam(p_score int, p_total int, p_duration int)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_completed int; v_rank int;
+begin
+  if not exists (select 1 from public.profiles where id = auth.uid() and not banned) then
+    raise exception 'سجل دخول الأول'; end if;
+  if p_total is null or p_total <= 0 or p_score is null or p_score < 0 or p_score > p_total then
+    raise exception 'نتيجة غير صحيحة'; end if;
+  select count(*) into v_completed from public.progress where user_id = auth.uid();
+  if v_completed < 8 then
+    raise exception 'لازم تخلص 8 محاضرات الأول عشان تخش الامتحان الشامل'; end if;
+  if exists (select 1 from public.exam_attempts where user_id = auth.uid()) then
+    raise exception 'انت امتحنت الامتحان الشامل قبل كده، المحاولة مرة واحدة بس'; end if;
+  insert into public.exam_attempts(user_id, score, total, duration_sec)
+  values (auth.uid(), p_score, p_total, greatest(0, coalesce(p_duration, 0)));
+  select r.rank into v_rank from (
+    select user_id, row_number() over (order by score desc, duration_sec asc, created_at asc) as rank
+    from public.exam_attempts) r where r.user_id = auth.uid();
+  return jsonb_build_object('score', p_score, 'total', p_total, 'rank', v_rank);
+end $$;
+
+-- توزيع جوائز الامتحان الشامل على أول 111 (مرة واحدة بس)
+create or replace function public.admin_distribute_exam_prizes() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r record; v_count int := 0; v_prize text; v_prize_name text;
+begin
+  if not public.is_admin() then raise exception 'دي صفحة الإدارة بس'; end if;
+  if coalesce((select value = 'true' from public.settings
+               where key = 'exam_prizes_distributed'), false) then
+    return jsonb_build_object('alreadyDistributed', true, 'distributed', 0);
+  end if;
+  for r in
+    select a.user_id,
+      row_number() over (order by a.score desc, a.duration_sec asc, a.created_at asc) as rank
+    from public.exam_attempts a join public.profiles p on p.id = a.user_id
+    where not p.banned and not a.prize_distributed
+    order by a.score desc, a.duration_sec asc, a.created_at asc
+    limit 111
+  loop
+    v_prize := case when r.rank = 1 then 'gamda1'
+                    when r.rank between 2 and 11 then 'premium'
+                    else 'normal' end;
+    v_prize_name := case v_prize when 'gamda1' then 'الجامدة أوي'
+                                 when 'premium' then 'المميزة' else 'العادية' end;
+    perform public.activate_package(r.user_id, v_prize);
+    update public.exam_attempts
+       set prize_package = v_prize, prize_distributed = true
+     where user_id = r.user_id;
+    perform public.notify(r.user_id, 'exam', 'مبروك! كسبت في الامتحان الشامل 🏆',
+      'مركزك ' || r.rank || ' وكسبت الباقة ' || v_prize_name || ' مجانًا، اتفعّلت على حسابك');
+    v_count := v_count + 1;
+  end loop;
+  insert into public.settings(key, value) values ('exam_prizes_distributed','true')
+  on conflict (key) do update set value = 'true';
+  return jsonb_build_object('alreadyDistributed', false, 'distributed', v_count);
+end $$;
+
+-- فتح الكنز: يخصم 100 نقطة ويرجع جائزة عشوائية 5–50
+-- الاحتمالات: 5=50%، 10=20%، 15=12%، 20=8%، 25=4%، 30=2%، 40=1%، 50=3%
+create or replace function public.open_treasure() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v_points int; v_roll numeric; v_reward int; v_balance int;
+begin
+  select points into v_points from public.profiles
+   where id = auth.uid() and not banned for update;
+  if not found then raise exception 'سجل دخول الأول'; end if;
+  if v_points < 100 then
+    raise exception 'محتاج 100 نقطة عشان تفتح الكنز، نقاطك دلوقتي %', v_points; end if;
+  v_roll := random() * 100;
+  v_reward := case when v_roll < 50 then 5
+                   when v_roll < 70 then 10
+                   when v_roll < 82 then 15
+                   when v_roll < 90 then 20
+                   when v_roll < 94 then 25
+                   when v_roll < 96 then 30
+                   when v_roll < 97 then 40
+                   else 50 end;
+  v_balance := v_points - 100 + v_reward;
+  update public.profiles set points = v_balance where id = auth.uid();
+  insert into public.treasure_opens(user_id, cost, reward, balance_after)
+  values (auth.uid(), 100, v_reward, v_balance);
+  perform public.notify(auth.uid(), 'treasure', 'فتحت الكنز 🪙',
+    'كسبت ' || v_reward || ' نقطة، رصيدك بقى ' || v_balance || ' نقطة');
+  return jsonb_build_object('reward', v_reward, 'balance', v_balance, 'cost', 100);
+end $$;
+
+
 -- صلاحيات التنفيذ: المسجلين بس (والإدارة بتتفحص جوه الدوال)
 revoke all on function public.notify(uuid,text,text,text) from public, anon, authenticated;
 revoke all on function public.notify_admins(text,text,text) from public, anon, authenticated;
@@ -586,5 +743,7 @@ grant execute on function public.get_me(), public.complete_stage(text,int),
   public.admin_set_package(uuid,text), public.admin_set_whatsapp_verified(uuid,boolean),
   public.admin_reply_support(uuid,text), public.admin_settings(text,text),
   public.admin_add_lesson(int,text,int,text), public.admin_add_competition(text),
-  public.admin_remind(text,text), public.is_admin()
+  public.admin_remind(text,text), public.is_admin(),
+  public.exam_leaderboard(), public.submit_exam(int,int,int),
+  public.admin_distribute_exam_prizes(), public.open_treasure()
 to authenticated;

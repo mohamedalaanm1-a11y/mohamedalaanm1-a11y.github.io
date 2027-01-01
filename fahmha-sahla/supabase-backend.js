@@ -142,6 +142,12 @@ async function supabaseApi(path, opts = {}) {
   if (p === '/api/progress/complete')
     return sbRpc('complete_stage', { p_subject: b.subject, p_stage: Number(b.stage) });
   if (p === '/api/magic-box/claim') return sbRpc('claim_magic');
+  if (p === '/api/exam') return sbRpc('exam_leaderboard');
+  if (p === '/api/exam/submit')
+    return sbRpc('submit_exam', { p_score: Number(b.score), p_total: Number(b.total),
+      p_duration: Number(b.duration) || 0 });
+  if (p === '/api/treasure/open') return sbRpc('open_treasure');
+  if (p === '/api/admin/exam-prizes') return sbRpc('admin_distribute_exam_prizes');
   if (p === '/api/competitions') {
     const [competitions, leaderboard] = await Promise.all([
       sbSelect('competitions', 'select=*&order=id.desc&limit=20'), sbRpc('leaderboard')]);
