@@ -41,7 +41,7 @@ function translateSbError(m) {
   if (/already registered|already exists/i.test(m)) return 'البريد ده متسجل قبل كده، سجل دخول';
   if (/duplicate key.*phone|profiles_phone_key/i.test(m)) return 'الرقم ده متسجل قبل كده، ومينفعش الرقم في حسابين';
   if (/invalid login credentials/i.test(m)) return 'البريد أو كلمة السر غلط';
-  if (/email not confirmed/i.test(m)) return 'أكّد بريدك بالرمز اللي وصلك الأول';
+  if (/email not confirmed/i.test(m)) return 'أكّد بريدك من رسالة التأكيد اللي وصلتك الأول';
   if (/token.*expired|otp.*expired/i.test(m)) return 'الرمز انتهى، اطلب رمز جديد';
   if (/invalid.*token|otp/i.test(m)) return 'رمز التأكيد غلط، راجعه';
   return m;
@@ -101,12 +101,12 @@ async function supabaseApi(path, opts = {}) {
       data: { name: String(b.name || '').trim(), phone, grade: Number(b.grade),
               track: Number(b.grade) === 1 ? '' : String(b.track || ''),
               invite_code: String(b.inviteCode || '') } } }, false);
-    return { message: 'بعتنا رمز تأكيد على بريدك الحقيقي، دخّله في تبويب تأكيد الحساب. تحقق واتساب هيتفعل بمزود رسمي، ورقمك اتسجل ومينفعش يتكرر.' };
+    return { message: 'بعتنا رسالة تأكيد على بريدك، افتحها ودوس رابط التأكيد وبعدين سجل دخول هنا. تحقق واتساب هيتفعل بمزود رسمي، ورقمك اتسجل ومينفعش يتكرر.' };
   }
   if (p === '/api/auth/resend' && method === 'POST') {
     await sbFetch('/auth/v1/resend', { method: 'POST',
       body: { type: 'signup', email: String(b.email || '').trim().toLowerCase() } }, false);
-    return { message: 'بعتنا رمز جديد على بريدك' };
+    return { message: 'بعتنا رسالة تأكيد جديدة على بريدك' };
   }
   if (p === '/api/auth/verify' && method === 'POST') {
     const session = await sbFetch('/auth/v1/verify', { method: 'POST', body: {

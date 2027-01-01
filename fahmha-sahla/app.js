@@ -459,7 +459,7 @@ function renderAuth(mode = 'login', extra = '') {
   const trackOpts = g => Object.entries((catalog.tracksByGrade || {})[g] || {}).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
   app.innerHTML = `<div class="auth">
     <div class="hero"><h1>فهمها سهلة</h1><p>شرح بسيط وامتحان يطمنك — أولى وتانية بكالوريا وتالتة ثانوي</p></div>
-    <div class="trialbar">${SUPABASE_MODE ? '✅ النسخة دي مربوطة بـ Supabase: حسابك وبياناتك وطلبات الشحن حقيقية وبتوصل للإدارة، ورمز البريد بيتبعت فعليًا. تحقق واتساب لسه هيتفعل بمزود رسمي.' : '⚠️ وضع تجربة محلي: البيانات على جهازك بس، ومفيش تحقق بريد أو واتساب حقيقي، وطلب شحن من جهازك مش هيوصل لإدارة على جهاز تاني.'}</div>
+    <div class="trialbar">${SUPABASE_MODE ? '✅ النسخة دي مربوطة بـ Supabase: حسابك وبياناتك وطلبات الشحن حقيقية وبتوصل للإدارة، وتأكيد البريد بيتبعت فعليًا. تحقق واتساب لسه هيتفعل بمزود رسمي.' : '⚠️ وضع تجربة محلي: البيانات على جهازك بس، ومفيش تحقق بريد أو واتساب حقيقي، وطلب شحن من جهازك مش هيوصل لإدارة على جهاز تاني.'}</div>
     <div class="tabs">
       <button class="${mode === 'login' ? 'on' : ''}" onclick="renderAuth('login')">تسجيل الدخول</button>
       <button class="${mode === 'register' ? 'on' : ''}" onclick="renderAuth('register')">حساب جديد</button>
@@ -478,11 +478,11 @@ function renderAuth(mode = 'login', extra = '') {
       <div class="field"><label>الصف</label><select name="grade" id="gradeSel"><option value="1">أولى بكالوريا</option><option value="2">تانية بكالوريا</option><option value="3">تالتة ثانوي</option></select></div>
       <div class="field" id="trackWrap" style="display:none"><label id="trackLabel">المسار</label><select name="track" id="trackSel">${trackOpts(2)}</select></div>
       <div class="field"><label>كود دعوة صاحبك (اختياري)</label><input name="inviteCode"></div>
-      <p class="small">${SUPABASE_MODE ? 'هنبعت رمز تأكيد على بريدك الحقيقي، والرقم والبريد مينفعش يتسجلوا في حسابين. تحقق واتساب هيتفعل بمزود رسمي.' : 'في وضع التجربة المحلي مفيش بريد أو واتساب حقيقي: هيظهر لك رمزا تأكيد تجريبيان بعد التسجيل. الرقم والبريد مينفعش يتسجلوا في حسابين على نفس الجهاز.'}</p>
+      <p class="small">${SUPABASE_MODE ? 'هنبعت رسالة تأكيد على بريدك الحقيقي فيها رابط تدوس عليه، والرقم والبريد مينفعش يتسجلوا في حسابين. تحقق واتساب هيتفعل بمزود رسمي.' : 'في وضع التجربة المحلي مفيش بريد أو واتساب حقيقي: هيظهر لك رمزا تأكيد تجريبيان بعد التسجيل. الرقم والبريد مينفعش يتسجلوا في حسابين على نفس الجهاز.'}</p>
       <button class="btn" style="width:100%">اعمل حسابي</button></form>` : ''}
     ${mode === 'verify' ? `<form id="f">
       <div class="field"><label>البريد الإلكتروني</label><input name="email" type="email" required></div>
-      <div class="field"><label>الرمز التجريبي للبريد</label><input name="emailCode" inputmode="numeric" required></div>
+      <div class="field"><label>رمز تأكيد البريد (لو وصلك رمز)</label><input name="emailCode" inputmode="numeric" required></div>
       <div class="field"><label>الرمز التجريبي لواتساب</label><input name="whatsappCode" inputmode="numeric" required></div>
       <button class="btn" style="width:100%">أكّد حسابي</button>
       <button type="button" class="btn alt" style="width:100%;margin-top:8px" onclick="resendCodes()">هات رموز تجريبية جديدة</button></form>` : ''}
@@ -501,7 +501,7 @@ function renderAuth(mode = 'login', extra = '') {
       else if (mode === 'register') {
         const r = await api('/api/auth/register', { method: 'POST', body: JSON.stringify(b) });
         const dev = r.devCodes ? `<p class="badge warn">رمز تجريبي للبريد ${esc(r.devCodes.email)} — رمز تجريبي لواتساب ${esc(r.devCodes.whatsapp)} (مفيش إرسال حقيقي)</p>` : '';
-        renderAuth('verify', `<p>${esc(r.message || r.warning || '')}</p>${dev}`);
+        renderAuth(SUPABASE_MODE ? 'login' : 'verify', `<p>${esc(r.message || r.warning || '')}</p>${dev}`);
         document.querySelector('[name=email]').value = b.email;
       } else { const r = await api('/api/auth/verify', { method: 'POST', body: JSON.stringify(b) }); toast(r.message); renderAuth('login'); }
     } catch (err) { toast(err.message); }
@@ -528,7 +528,7 @@ function renderShell() {
   let body = '';
   if (view === 'home') {
     const doneSet = new Set(me.progress.map(p => p.subject + ':' + p.stage));
-    body = `<div class="trialbar">${SUPABASE_MODE ? '✅ النسخة دي مربوطة بـ Supabase: حسابك وبياناتك وطلبات الشحن حقيقية وبتوصل للإدارة، ورمز البريد بيتبعت فعليًا. تحقق واتساب لسه هيتفعل بمزود رسمي.' : '⚠️ وضع تجربة محلي: البيانات على جهازك بس، ومفيش تحقق بريد أو واتساب حقيقي، وطلب شحن من جهازك مش هيوصل لإدارة على جهاز تاني.'}</div><div class="hero"><h1>أهلًا يا ${esc(u.name.split(' ')[0])} 👋</h1>
+    body = `<div class="trialbar">${SUPABASE_MODE ? '✅ النسخة دي مربوطة بـ Supabase: حسابك وبياناتك وطلبات الشحن حقيقية وبتوصل للإدارة، وتأكيد البريد بيتبعت فعليًا. تحقق واتساب لسه هيتفعل بمزود رسمي.' : '⚠️ وضع تجربة محلي: البيانات على جهازك بس، ومفيش تحقق بريد أو واتساب حقيقي، وطلب شحن من جهازك مش هيوصل لإدارة على جهاز تاني.'}</div><div class="hero"><h1>أهلًا يا ${esc(u.name.split(' ')[0])} 👋</h1>
       <p>${gradeName(u.grade)}${u.track ? ' — ' + esc(trackName(u.grade, u.track)) : ''} · نقاطك: <b>${u.points}</b> · باقتك: <b>${u.packageCode ? esc(catalog.packages.find(p => p.code === u.packageCode)?.name || u.packageCode) : 'لسه مفيش باقة'}</b></p></div>
     <div class="card"><h3 style="margin-top:0">كمّل من حيث وقفت</h3>
       <p class="small">أنجزت ${me.progress.length} مرحلة. المراحل المفتوحة لك دلوقتي: ${Math.max(1, me.unlockedStages)} من ${catalog.stagesPerSubject} في كل مادة.</p>
