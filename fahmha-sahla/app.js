@@ -18,10 +18,19 @@ const TRACKS = { ...TRACKS_BY_GRADE[2], ...TRACKS_BY_GRADE[3] };
 const gradeName = g => ['','أولى بكالوريا','تانية بكالوريا','تالتة ثانوي'][g] || '';
 const trackName = (grade, track) => (TRACKS_BY_GRADE[grade] || {})[track] || TRACKS[track] || track || '';
 const STAGES_PER_SUBJECT = 8;
-function subjectsFor(grade, track) {
+const SPECIALIZATIONS = {
+  medicine: ['الفيزياء','الرياضيات'],
+  engineering: ['الكيمياء','البرمجة والذكاء الاصطناعي'],
+  business: ['المحاسبة','إدارة الأعمال'],
+  arts: ['علم النفس','اللغة الأجنبية الثانية'],
+};
+function subjectsFor(grade, track, specialization) {
   if (grade === 1) return ['اللغة العربية','اللغة الأجنبية الأولى','التاريخ','الرياضيات','العلوم المتكاملة','الفلسفة والمنطق'];
-  const common = ['اللغة العربية','التاريخ المصري','اللغة الأجنبية الأولى'];
-  if (grade === 2) return [...common, ...({ medicine:['الرياضيات','الفيزياء'], engineering:['الكيمياء','البرمجة'], business:['إدارة الأعمال','المحاسبة'], arts:['علم النفس','اللغة الأجنبية الثانية'] }[track] || [])];
+  const common = ['اللغة العربية','اللغة الأجنبية الأولى','التاريخ المصري'];
+  if (grade === 2) {
+    const opts = SPECIALIZATIONS[track] || [];
+    return [...common, ...(specialization && opts.includes(specialization) ? [specialization] : opts)];
+  }
   if (grade === 3) return { science:['اللغة العربية','اللغة الأجنبية الأولى','الأحياء','الكيمياء','الفيزياء'],
     math:['اللغة العربية','اللغة الأجنبية الأولى','الرياضيات','الكيمياء','الفيزياء'],
     arts:['اللغة العربية','اللغة الأجنبية الأولى','التاريخ','الجغرافيا','الإحصاء'] }[track] || [];
@@ -79,7 +88,7 @@ function publicUser(u) {
   return { id: u.id, name: u.name, email: u.email, phone: u.phone, grade: u.grade, track: u.track,
     role: u.role, banned: !!u.banned, emailVerified: !!u.email_verified, whatsappVerified: !!u.whatsapp_verified,
     packageCode: u.package_code, packageUntil: u.package_until, points: u.points, inviteCode: u.invite_code,
-    subjects: subjectsFor(u.grade, u.track) };
+    specialization: u.specialization || null, subjects: subjectsFor(u.grade, u.track, u.specialization) };
 }
 function unlockedStages(u) {
   if (!u.package_code) return 0;
@@ -103,7 +112,7 @@ function assistantReply(text, user) {
   if (/(سلام|اهلا|أهلا|هاي|صباح|مساء)/.test(t)) return `أهلًا يا ${user.name.split(' ')[0]} 👋 أنا مساعد فهمها سهلة. اسألني عن الباقات أو الشحن أو موادك، ولو عندك مشكلة في حسابك كلّم خدمة العملاء من نفس التطبيق.`;
   if (/(باق|اشتراك|سعر|كام)/.test(t)) return 'الباقات على كل مواد صفك: العادية 30 جنيه تفتح أول مرحلتين، المميزة 55 جنيه تفتح 5 مراحل، والجامدة أوي 155 جنيه للترم (300 للترمين) وتفتح كل المراحل.';
   if (/(شحن|تحويل|محفظ|ادفع|دفع)/.test(t)) return `للشحن: حوّل من أي محفظة على الرقم ${DB.settings.paymentWalletNumber}، وبعدين من قسم الباقات اختار باقتك واكتب رقم المحفظة اللي حوّلت منه وارفع سكرين شوت التحويل. الإدارة تراجع وتفعّل، وهيوصلك إشعار بالنتيجة. ملحوظة: دي نسخة تجريبية على جهازك، فطلب الشحن هنا للتجربة بس.`;
-  if (/(ماد|مواد|منهج|محاضر)/.test(t)) return `موادك في ${gradeName(user.grade)}: ${subjectsFor(user.grade, user.track).join('، ')}. كل مادة فيها ${STAGES_PER_SUBJECT} مراحل، والمنهج بيتبني مرحلة مرحلة.`;
+  if (/(ماد|مواد|منهج|محاضر)/.test(t)) return `موادك في ${gradeName(user.grade)}: ${subjectsFor(user.grade, user.track, user.specialization).join('، ')}. كل مادة فيها ${STAGES_PER_SUBJECT} مراحل، والمنهج بيتبني مرحلة مرحلة.`;
   if (/(صندوق|دعو|صحاب|اصحاب|أصحاب)/.test(t)) return `الصندوق السحري: ادعُ 5 من صحابك بكودك (${user.invite_code})، ولما يسجلوا ويكملوا أول محاضرة افتح الصندوق: 60% باقة عادية و40% مميزة، والتفعيل بعد مراجعة الإدارة.`;
   if (/(امتحان|مسابق)/.test(t)) return 'الامتحانات والمسابقة الأسبوعية بالنقاط موجودة في التطبيق، وكل محاضرة تكملها تزود نقاطك. تابع الإشعارات عشان تعرف المسابقات الجديدة.';
   return 'فهمتك. أنا لسه بتعلم أرد على أسئلة المنهج بالتفصيل، لكن أقدر أساعدك دلوقتي في الباقات والشحن والمواد والصندوق السحري. ولو دي مشكلة في حسابك، ابعت لخدمة العملاء وهترد عليك الإدارة هنا.';
@@ -169,51 +178,52 @@ async function localApi(path, opts = {}) {
   const b = opts.body ? JSON.parse(opts.body) : {};
   const p = path;
   if (p === '/api/catalog') return { packages: Object.values(PACKAGES), tracks: TRACKS, tracksByGrade: TRACKS_BY_GRADE,
-    stagesPerSubject: STAGES_PER_SUBJECT, paymentWalletNumber: DB.settings.paymentWalletNumber,
+    stagesPerSubject: STAGES_PER_SUBJECT, specializations: SPECIALIZATIONS, paymentWalletNumber: DB.settings.paymentWalletNumber,
     competitionPrize: DB.settings.competitionPrize };
   if (p === '/api/auth/register' && method === 'POST') {
     const name = String(b.name || '').trim(), email = String(b.email || '').trim().toLowerCase();
     const phone = normalizePhone(b.phone), password = String(b.password || '');
     const grade = Number(b.grade), track = grade === 1 ? null : String(b.track || '');
+    const specialization = grade === 2 ? String(b.specialization || '') : null;
     if (name.length < 2) throw new Error('اكتب اسمك');
     if (!validEmail(email)) throw new Error('اكتب بريد إلكتروني صح');
     if (!phone) throw new Error('اكتب رقم موبايل مصري صح عليه واتساب (01xxxxxxxxx)');
     if (password.length < 8) throw new Error('كلمة السر 8 حروف على الأقل');
     if (![1, 2, 3].includes(grade)) throw new Error('اختار الصف');
     if (grade > 1 && !(TRACKS_BY_GRADE[grade] || {})[track]) throw new Error(grade === 3 ? 'اختار الشعبة' : 'اختار المسار');
+    if (grade === 2 && !(SPECIALIZATIONS[track] || []).includes(specialization)) throw new Error('اختار مادة التخصص');
     if (DB.users.some(u => u.email === email)) throw new Error('البريد ده متسجل قبل كده على الجهاز ده، سجل دخول');
     if (DB.users.some(u => u.phone === phone)) throw new Error('الرقم ده متسجل قبل كده على الجهاز ده، ومينفعش الرقم في حسابين');
     const inviter = b.inviteCode ? DB.users.find(u => u.invite_code === String(b.inviteCode).trim().toUpperCase()) : null;
     const u = { id: nextId(), name, email, phone, password_hash: await hashPassword(password), grade, track,
-      role: email === ADMIN_EMAIL ? 'admin' : 'student', banned: 0, email_verified: 0, whatsapp_verified: 0,
+      specialization, role: email === ADMIN_EMAIL ? 'admin' : 'student', banned: 0, email_verified: 0, whatsapp_verified: 0,
       package_code: null, package_until: null, points: 0,
       invite_code: 'FS' + Math.random().toString(36).slice(2, 8).toUpperCase(),
       referred_by: inviter ? inviter.id : null, created_at: nowIso(), codes: null };
     DB.users.push(u);
     const codes = issueCodes(u);
     saveDb();
-    return { message: 'دي نسخة تجريبية: مفيش بريد أو واتساب حقيقي بيتبعت، والرموز ظاهرة قدامك للتجربة بس.',
-      devCodes: { email: codes.email, whatsapp: codes.whatsapp } };
+    return { message: 'بعتنا رمز تأكيد على بريدك (وضع تجريبي: الرمز ظاهر قدامك للتجربة بس).', devCodes: { email: codes.email } };
   }
   if (p === '/api/auth/resend' && method === 'POST') {
     const u = DB.users.find(x => x.email === String(b.email || '').trim().toLowerCase());
     if (!u) throw new Error('البريد ده مش متسجل على الجهاز ده');
     const codes = issueCodes(u); saveDb();
-    return { devCodes: { email: codes.email, whatsapp: codes.whatsapp } };
+    return { message: 'بعتنا رمز تأكيد جديد على بريدك', devCodes: { email: codes.email } };
   }
   if (p === '/api/auth/verify' && method === 'POST') {
     const u = DB.users.find(x => x.email === String(b.email || '').trim().toLowerCase());
-    if (!u || !u.codes) throw new Error('سجل حساب الأول أو اطلب رموز جديدة');
-    if (Date.now() > u.codes.expires) throw new Error('الرموز انتهت، اطلب رموز جديدة');
-    if (u.codes.attempts >= 5) throw new Error('محاولات كتير، اطلب رموز جديدة');
+    if (!u || !u.codes) throw new Error('سجل حساب الأول أو اطلب رمز جديد');
+    if (Date.now() > u.codes.expires) throw new Error('الرمز انتهى، اطلب رمز جديد');
+    if (u.codes.attempts >= 5) throw new Error('محاولات كتير، اطلب رمز جديد');
     u.codes.attempts++;
-    if (String(b.emailCode).trim() !== u.codes.email || String(b.whatsappCode).trim() !== u.codes.whatsapp) {
-      saveDb(); throw new Error('رمز من الرمزين غلط، راجعهم');
+    if (String(b.emailCode || '').trim() !== u.codes.email) {
+      saveDb(); throw new Error('رمز التأكيد غلط، راجعه');
     }
     u.email_verified = 1; u.whatsapp_verified = 1; u.codes = null;
     notify(u.id, 'welcome', 'أهلًا بيك في فهمها سهلة 🎉', 'حسابك اتأكد، اختار باقتك وابدأ أول مرحلة');
     saveDb();
-    return { message: 'حسابك اتأكد ✅ سجل دخول دلوقتي' };
+    DB.sessionUserId = u.id; saveDb(); return { message: 'حسابك اتأكد ✅ أهلًا بيك في فهمها سهلة' };
   }
   if (p === '/api/auth/login' && method === 'POST') {
     const idf = String(b.identifier || '').trim().toLowerCase();
@@ -222,7 +232,7 @@ async function localApi(path, opts = {}) {
     if (!u || !(await verifyPassword(String(b.password || ''), u.password_hash)))
       throw new Error('البريد/الرقم أو كلمة السر غلط');
     if (u.banned) throw new Error('حسابك محظور، كلّم خدمة العملاء');
-    if (!u.email_verified || !u.whatsapp_verified) throw new Error('أكّد حسابك بالرمزين الأول من تبويب تأكيد الحساب');
+    if (!u.email_verified) { const e = new Error('أكّد بريدك بالرمز اللي وصلك على بريدك الأول'); e.code = 'email_not_confirmed'; e.email = u.email; throw e; }
     DB.sessionUserId = u.id; saveDb();
     return { ok: true };
   }
@@ -239,7 +249,7 @@ async function localApi(path, opts = {}) {
   }
   if (p === '/api/progress/complete' && method === 'POST') {
     const u = requireUser(), subject = String(b.subject || ''), stage = Number(b.stage);
-    if (!subjectsFor(u.grade, u.track).includes(subject)) throw new Error('المادة دي مش من موادك');
+    if (!subjectsFor(u.grade, u.track, u.specialization).includes(subject)) throw new Error('المادة دي مش من موادك');
     if (!Number.isInteger(stage) || stage < 1 || stage > STAGES_PER_SUBJECT) throw new Error('مرحلة غير صحيحة');
     if (stage > Math.max(1, unlockedStages(u))) throw new Error('المرحلة دي مقفولة، فعّل باقة تفتحها');
     const before = DB.progress.filter(pr => pr.user_id === u.id).length;
@@ -438,158 +448,387 @@ async function localApi(path, opts = {}) {
   throw new Error('طلب غير معروف في النسخة التجريبية');
 }
 
-// ===== الواجهة (من نسخة المشروع الأصلي) =====
+// ===== الواجهة — تصميم ٣: الأزرق السماوي المنعش =====
 const app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let catalog = null, me = null, view = 'home';
-function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3400); }
+const jsq = s => "'" + String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+let catalog = null, me = null, view = 'home', currentSubject = null, currentStage = null, pendingEmail = '';
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3600); }
 const api = (path, opts) => SUPABASE_MODE ? supabaseApi(path, opts) : localApi(path, opts);
 async function viewScreenshotAny(id, path) {
-  if (SUPABASE_MODE) return supabaseViewScreenshot(path);
-  return viewScreenshot(id);
+  try { if (SUPABASE_MODE) return await supabaseViewScreenshot(path); return await viewScreenshot(id); }
+  catch (e) { toast(e.message); }
 }
 async function boot() {
-  catalog = await api('/api/catalog');
+  try { catalog = await api('/api/catalog'); } catch { catalog = { packages: Object.values(PACKAGES), tracksByGrade: TRACKS_BY_GRADE, specializations: SPECIALIZATIONS, stagesPerSubject: STAGES_PER_SUBJECT, paymentWalletNumber: '01093428413' }; }
   try { me = await api('/api/me'); } catch { me = null; }
   render();
 }
 function render() { if (!me) return renderAuth(); renderShell(); }
+const SUBJECT_META = {
+  'الرياضيات': ['🧮', '#e3f0ff'], 'الكيمياء': ['🧪', '#f3e8ff'], 'الفيزياء': ['⚛️', '#e0f7fa'],
+  'الأحياء': ['🧬', '#e6f7e9'], 'اللغة العربية': ['📚', '#fff3e0'], 'اللغة الأجنبية الأولى': ['Aa', '#e8eaf6'],
+  'اللغة الأجنبية الثانية': ['🌍', '#fce4ec'], 'التاريخ': ['🏛️', '#efebe9'], 'التاريخ المصري': ['🇪🇬', '#fff8e1'],
+  'الجغرافيا': ['🗺️', '#e0f2f1'], 'الإحصاء': ['📊', '#ede7f6'], 'العلوم المتكاملة': ['🔬', '#e1f5fe'],
+  'الفلسفة والمنطق': ['🤔', '#f1f8e9'], 'البرمجة والذكاء الاصطناعي': ['💻', '#e3f2fd'],
+  'إدارة الأعمال': ['💼', '#fff3e0'], 'المحاسبة': ['🧾', '#e8f5e9'], 'علم النفس': ['🧠', '#fce4ec'],
+};
+const subjectMeta = s => SUBJECT_META[s] || ['📖', '#e3f2fd'];
+function logoHtml() {
+  return `<div class="logo"><span class="logo-badge">📖💡</span><span><b>فهمها سهلة</b><small>شرح بسيط وامتحان يطمنك</small></span></div>`;
+}
+function trialBar() {
+  return SUPABASE_MODE ? '' : `<div class="trialbar">⚠️ وضع تجربة محلي: البيانات على جهازك بس، ورمز التأكيد هيظهر قدامك للتجربة.</div>`;
+}
 
 function renderAuth(mode = 'login', extra = '') {
+  if (mode === 'verify') return renderCodePage(pendingEmail, extra);
   const trackOpts = g => Object.entries((catalog.tracksByGrade || {})[g] || {}).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  const specOpts = t => ((catalog.specializations || SPECIALIZATIONS)[t] || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
   app.innerHTML = `<div class="auth">
-    <div class="hero"><h1>فهمها سهلة</h1><p>شرح بسيط وامتحان يطمنك — أولى وتانية بكالوريا وتالتة ثانوي</p></div>
-    <div class="trialbar">${SUPABASE_MODE ? '✅ النسخة دي مربوطة بـ Supabase: حسابك وبياناتك وطلبات الشحن حقيقية وبتوصل للإدارة، وتأكيد البريد بيتبعت فعليًا. تحقق واتساب لسه هيتفعل بمزود رسمي.' : '⚠️ وضع تجربة محلي: البيانات على جهازك بس، ومفيش تحقق بريد أو واتساب حقيقي، وطلب شحن من جهازك مش هيوصل لإدارة على جهاز تاني.'}</div>
+    <div class="auth-hero">${logoHtml()}
+      <h1>أهلًا بيك 👋</h1><p>شرح بسيط وامتحان يطمنك — أولى وتانية بكالوريا وتالتة ثانوي</p>
+      <div class="auth-chips"><span>📚 شرح</span><span>📝 امتحانات</span><span>🏆 مسابقات</span><span>🎁 صندوق سحري</span></div>
+    </div>
+    ${trialBar()}
     <div class="tabs">
       <button class="${mode === 'login' ? 'on' : ''}" onclick="renderAuth('login')">تسجيل الدخول</button>
       <button class="${mode === 'register' ? 'on' : ''}" onclick="renderAuth('register')">حساب جديد</button>
-      <button class="${mode === 'verify' ? 'on' : ''}" onclick="renderAuth('verify')">تأكيد الحساب</button>
     </div>
     <div class="card">${extra}
     ${mode === 'login' ? `<form id="f">
-      <div class="field"><label>البريد الإلكتروني أو رقم الموبايل</label><input name="identifier" required autocomplete="username"></div>
+      <div class="field"><label>البريد الإلكتروني${SUPABASE_MODE ? '' : ' أو رقم الموبايل'}</label><input name="identifier" required autocomplete="username"></div>
       <div class="field"><label>كلمة السر</label><input name="password" type="password" required autocomplete="current-password"></div>
-      <button class="btn" style="width:100%">ادخل</button></form>` : ''}
+      <button class="btn big" style="width:100%">ادخل ▶</button>
+      <p class="small center">لسه مأكدتش بريدك؟ <a href="#" onclick="event.preventDefault();renderCodePage(pendingEmail)">دخّل رمز التأكيد</a></p></form>` : ''}
     ${mode === 'register' ? `<form id="f">
-      <div class="field"><label>الاسم</label><input name="name" required></div>
+      <div class="field"><label>الاسم</label><input name="name" required autocomplete="name"></div>
       <div class="field"><label>البريد الإلكتروني</label><input name="email" type="email" required autocomplete="email"></div>
       <div class="field"><label>رقم الموبايل المصري (عليه واتساب)</label><input name="phone" inputmode="tel" placeholder="01xxxxxxxxx" required autocomplete="tel"></div>
       <div class="field"><label>كلمة السر (8 حروف على الأقل)</label><input name="password" type="password" required autocomplete="new-password"></div>
       <div class="field"><label>الصف</label><select name="grade" id="gradeSel"><option value="1">أولى بكالوريا</option><option value="2">تانية بكالوريا</option><option value="3">تالتة ثانوي</option></select></div>
       <div class="field" id="trackWrap" style="display:none"><label id="trackLabel">المسار</label><select name="track" id="trackSel">${trackOpts(2)}</select></div>
+      <div class="field" id="specWrap" style="display:none"><label>مادة التخصص (اختار واحدة)</label><select name="specialization" id="specSel">${specOpts('medicine')}</select></div>
       <div class="field"><label>كود دعوة صاحبك (اختياري)</label><input name="inviteCode"></div>
-      <p class="small">${SUPABASE_MODE ? 'هنبعت رسالة تأكيد على بريدك الحقيقي فيها رابط تدوس عليه، والرقم والبريد مينفعش يتسجلوا في حسابين. تحقق واتساب هيتفعل بمزود رسمي.' : 'في وضع التجربة المحلي مفيش بريد أو واتساب حقيقي: هيظهر لك رمزا تأكيد تجريبيان بعد التسجيل. الرقم والبريد مينفعش يتسجلوا في حسابين على نفس الجهاز.'}</p>
-      <button class="btn" style="width:100%">اعمل حسابي</button></form>` : ''}
-    ${mode === 'verify' ? `<form id="f">
-      <div class="field"><label>البريد الإلكتروني</label><input name="email" type="email" required></div>
-      <div class="field"><label>رمز تأكيد البريد (لو وصلك رمز)</label><input name="emailCode" inputmode="numeric" required></div>
-      <div class="field"><label>الرمز التجريبي لواتساب</label><input name="whatsappCode" inputmode="numeric" required></div>
-      <button class="btn" style="width:100%">أكّد حسابي</button>
-      <button type="button" class="btn alt" style="width:100%;margin-top:8px" onclick="resendCodes()">هات رموز تجريبية جديدة</button></form>` : ''}
+      <p class="small">هنبعت رمز تأكيد على بريدك، والرقم والبريد مينفعش يتسجلوا في حسابين.</p>
+      <button class="btn big" style="width:100%">اعمل حسابي ✨</button></form>` : ''}
     </div></div>`;
-  if (SUPABASE_MODE) {
-    const wa = document.querySelector('[name=whatsappCode]');
-    if (wa) { wa.required = false; wa.closest('.field').style.display = 'none'; }
-  }
   const gradeSel = document.getElementById('gradeSel');
-  if (gradeSel) gradeSel.onchange = () => { const g = gradeSel.value; document.getElementById('trackWrap').style.display = g === '1' ? 'none' : ''; document.getElementById('trackLabel').textContent = g === '3' ? 'الشعبة' : 'المسار'; document.getElementById('trackSel').innerHTML = trackOpts(g); };
+  if (gradeSel) {
+    const sync = () => {
+      const g = gradeSel.value;
+      document.getElementById('trackWrap').style.display = g === '1' ? 'none' : '';
+      document.getElementById('trackLabel').textContent = g === '3' ? 'الشعبة' : 'المسار';
+      const trackSel = document.getElementById('trackSel');
+      trackSel.innerHTML = trackOpts(g);
+      document.getElementById('specWrap').style.display = g === '2' ? '' : 'none';
+      if (g === '2') document.getElementById('specSel').innerHTML = specOpts(trackSel.value);
+    };
+    gradeSel.onchange = sync;
+    document.getElementById('trackSel').onchange = e => {
+      if (gradeSel.value === '2') document.getElementById('specSel').innerHTML = specOpts(e.target.value);
+    };
+  }
   document.getElementById('f').onsubmit = async e => {
     e.preventDefault();
     const b = Object.fromEntries(new FormData(e.target));
     try {
-      if (mode === 'login') { await api('/api/auth/login', { method: 'POST', body: JSON.stringify(b) }); me = await api('/api/me'); view = 'home'; render(); }
-      else if (mode === 'register') {
+      if (mode === 'login') {
+        await api('/api/auth/login', { method: 'POST', body: JSON.stringify(b) });
+        me = await api('/api/me'); view = 'home'; render();
+      } else {
         const r = await api('/api/auth/register', { method: 'POST', body: JSON.stringify(b) });
-        const dev = r.devCodes ? `<p class="badge warn">رمز تجريبي للبريد ${esc(r.devCodes.email)} — رمز تجريبي لواتساب ${esc(r.devCodes.whatsapp)} (مفيش إرسال حقيقي)</p>` : '';
-        renderAuth(SUPABASE_MODE ? 'login' : 'verify', `<p>${esc(r.message || r.warning || '')}</p>${dev}`);
-        document.querySelector('[name=email]').value = b.email;
-      } else { const r = await api('/api/auth/verify', { method: 'POST', body: JSON.stringify(b) }); toast(r.message); renderAuth('login'); }
-    } catch (err) { toast(err.message); }
+        pendingEmail = String(b.email || '').trim().toLowerCase();
+        if (r.session) { me = await api('/api/me'); view = 'home'; render(); return; }
+        const dev = r.devCodes ? `<p class="badge warn">رمز التجربة: ${esc(r.devCodes.email)}</p>` : '';
+        renderCodePage(pendingEmail, `<p>${esc(r.message || '')}</p>${dev}`);
+      }
+    } catch (err) {
+      if (err.code === 'email_not_confirmed') {
+        pendingEmail = err.email || String(b.identifier || '').trim().toLowerCase();
+        toast(err.message);
+        renderCodePage(pendingEmail);
+      } else toast(err.message);
+    }
   };
 }
+// صفحة الكود بس: بعد إدخال البيانات، الطالب يكتب الرمز وبس
+function renderCodePage(email = '', extra = '') {
+  pendingEmail = email || pendingEmail;
+  app.innerHTML = `<div class="auth codepage">
+    <div class="auth-hero">${logoHtml()}<h1>رمز التأكيد 📩</h1>
+    <p>بعتنا رمز من 6 أرقام على بريدك${pendingEmail ? ` <b dir="ltr">${esc(pendingEmail)}</b>` : ''}</p></div>
+    <div class="card center">${extra}
+      ${pendingEmail ? '' : `<div class="field"><label>البريد الإلكتروني</label><input id="codeEmail" type="email" required></div>`}
+      <div class="codeboxes" id="codeBoxes">
+        ${Array.from({ length: 6 }, () => `<input inputmode="numeric" maxlength="1" autocomplete="one-time-code">`).join('')}
+      </div>
+      <button class="btn big" style="width:100%" onclick="submitCode()">أكّد ✅</button>
+      <p class="small">موصلكش الرمز؟ <a href="#" onclick="event.preventDefault();resendCodes()">ابعت رمز جديد</a></p>
+      <p class="small"><a href="#" onclick="event.preventDefault();renderAuth('login')">رجوع لتسجيل الدخول</a></p>
+    </div></div>`;
+  const boxes = [...document.querySelectorAll('#codeBoxes input')];
+  boxes.forEach((box, i) => {
+    box.oninput = () => {
+      box.value = box.value.replace(/\D/g, '').slice(-1);
+      if (box.value && i < 5) boxes[i + 1].focus();
+      if (boxes.every(x => x.value)) submitCode();
+    };
+    box.onkeydown = e => { if (e.key === 'Backspace' && !box.value && i > 0) boxes[i - 1].focus(); };
+    box.onpaste = e => {
+      e.preventDefault();
+      const digits = (e.clipboardData.getData('text') || '').replace(/\D/g, '').slice(0, 6);
+      digits.split('').forEach((d, k) => boxes[k].value = d);
+      if (digits.length === 6) submitCode(); else boxes[Math.min(digits.length, 5)].focus();
+    };
+  });
+  boxes[0].focus();
+}
+async function submitCode() {
+  const code = [...document.querySelectorAll('#codeBoxes input')].map(x => x.value).join('');
+  const email = pendingEmail || (document.getElementById('codeEmail')?.value || '').trim().toLowerCase();
+  if (!email) return toast('اكتب بريدك الأول');
+  if (code.length !== 6) return toast('اكتب الرمز كامل (6 أرقام)');
+  pendingEmail = email;
+  try {
+    const r = await api('/api/auth/verify', { method: 'POST', body: JSON.stringify({ email, emailCode: code }) });
+    toast(r.message || 'اتأكد حسابك ✅');
+    try { me = await api('/api/me'); view = 'home'; render(); }
+    catch { renderAuth('login'); }
+  } catch (e) { toast(e.message); }
+}
 async function resendCodes() {
-  const email = document.querySelector('[name=email]').value;
-  try { const r = await api('/api/auth/resend', { method: 'POST', body: JSON.stringify({ email }) });
-    toast(r.devCodes ? `رموز تجريبية: بريد ${r.devCodes.email} — واتساب ${r.devCodes.whatsapp}` : 'رموز جديدة');
+  const email = pendingEmail || (document.getElementById('codeEmail')?.value || '').trim().toLowerCase();
+  if (!email) return toast('اكتب بريدك الأول');
+  pendingEmail = email;
+  try {
+    const r = await api('/api/auth/resend', { method: 'POST', body: JSON.stringify({ email }) });
+    toast(r.devCodes ? `رمز التجربة الجديد: ${r.devCodes.email}` : (r.message || 'بعتنا رمز جديد على بريدك'));
   } catch (e) { toast(e.message); }
 }
 
 function nav() {
-  const items = [['home','🏠 الرئيسية'],['packages','🎁 الباقات'],['notifications','🔔 إشعارات'],['assistant','🤖 المساعد'],['support','💬 خدمة العملاء']];
-  if (me.user.role === 'admin') items.push(['admin','🛠️ الإدارة']);
-  return `<nav class="bottomnav">${items.map(([v, label]) =>
-    `<button class="${view === v ? 'on' : ''}" onclick="go('${v}')">${label}${v === 'notifications' && me.unread ? `<span class="dot">${me.unread}</span>` : ''}</button>`).join('')}</nav>`;
+  const item = (v, icon, label) => `<button class="${view === v ? 'on' : ''}" onclick="go('${v}')"><span class="navicon">${icon}</span>${label}${v === 'notifications' && me.unread ? `<span class="dot">${me.unread}</span>` : ''}</button>`;
+  return `<nav class="bottomnav">
+    ${item('home', '🏠', 'الرئيسية')}
+    ${item('assistant', '🤖', 'المساعد')}
+    <button class="center-gift ${view === 'packages' ? 'on' : ''}" onclick="go('packages')" aria-label="الباقات"><span>🎁</span><small>الباقات</small></button>
+    ${item('notifications', '🔔', 'إشعارات')}
+    ${item('support', '💬', 'خدمة العملاء')}
+  </nav>`;
 }
-async function go(v) { view = v; try { me = await api('/api/me'); } catch {} renderShell(); window.scrollTo(0, 0); }
+async function go(v) {
+  view = v;
+  try { me = await api('/api/me'); } catch {}
+  renderShell(); window.scrollTo(0, 0);
+}
+function topbar() {
+  const u = me.user;
+  return `<header class="topbar">${logoHtml()}
+    <div class="row">
+      ${u.role === 'admin' ? `<button class="iconbtn ${view === 'admin' ? 'on' : ''}" onclick="go('admin')" aria-label="الإدارة">🛠️</button>` : ''}
+      <button class="iconbtn" onclick="go('notifications')" aria-label="الإشعارات">🔔${me.unread ? `<span class="dot">${me.unread}</span>` : ''}</button>
+    </div></header>`;
+}
+function pageError(e) {
+  return `<div class="card center"><h3>حصلت مشكلة 😕</h3><p class="small">${esc(e.message || e)}</p>
+    <button class="btn" onclick="go(view)">حاول تاني</button></div>`;
+}
 function renderShell() {
   if (view === 'assistant') return renderChat('assistant');
   if (view === 'support') return renderChat('support');
   const u = me.user;
   let body = '';
-  if (view === 'home') {
-    const doneSet = new Set(me.progress.map(p => p.subject + ':' + p.stage));
-    body = `<div class="trialbar">${SUPABASE_MODE ? '✅ النسخة دي مربوطة بـ Supabase: حسابك وبياناتك وطلبات الشحن حقيقية وبتوصل للإدارة، وتأكيد البريد بيتبعت فعليًا. تحقق واتساب لسه هيتفعل بمزود رسمي.' : '⚠️ وضع تجربة محلي: البيانات على جهازك بس، ومفيش تحقق بريد أو واتساب حقيقي، وطلب شحن من جهازك مش هيوصل لإدارة على جهاز تاني.'}</div><div class="hero"><h1>أهلًا يا ${esc(u.name.split(' ')[0])} 👋</h1>
-      <p>${gradeName(u.grade)}${u.track ? ' — ' + esc(trackName(u.grade, u.track)) : ''} · نقاطك: <b>${u.points}</b> · باقتك: <b>${u.packageCode ? esc(catalog.packages.find(p => p.code === u.packageCode)?.name || u.packageCode) : 'لسه مفيش باقة'}</b></p></div>
-    <div class="card"><h3 style="margin-top:0">كمّل من حيث وقفت</h3>
-      <p class="small">أنجزت ${me.progress.length} مرحلة. المراحل المفتوحة لك دلوقتي: ${Math.max(1, me.unlockedStages)} من ${catalog.stagesPerSubject} في كل مادة.</p>
-      <div class="quick">
-        <button onclick="document.getElementById('subjects').scrollIntoView({behavior:'smooth'})">📚 محاضراتي</button>
-        <button onclick="go('packages')">🎁 الباقات والشحن</button>
-        <button onclick="showCompetition()">🏆 المسابقة</button>
-        <button onclick="go('assistant')">🤖 اسأل المساعد</button>
-      </div></div>
-    <div class="card"><h3 style="margin-top:0">🎁 الصندوق السحري</h3>
-      <p>كود دعوتك: <b dir="ltr">${esc(u.inviteCode)}</b> — دعوات مكتملة: <b>${me.referrals.qualified} من ${me.referrals.needed}</b></p>
-      <p class="small">ادعُ 5 صحابك يسجلوا بكودك ويكملوا أول محاضرة، وافتح الصندوق: 60% عادية و40% مميزة، والتفعيل بعد مراجعة الإدارة.</p>
-      ${me.referrals.claim ? `<span class="badge">طلبك: ${esc(me.referrals.claim.prize)} — ${esc(me.referrals.claim.status)}</span>`
-        : `<button class="btn" ${me.referrals.qualified < 5 ? 'disabled' : ''} onclick="claimMagic()">افتح الصندوق</button>`}
-    </div>
-    <h2 id="subjects">موادك</h2><div class="grid">
-    ${u.subjects.map((s, i) => `<div class="card subject" style="animation-delay:${i * 70}ms"><h3 style="margin-top:0">${esc(s)}</h3>
-      ${Array.from({ length: catalog.stagesPerSubject }, (_, k) => k + 1).map(stage => {
-        const open = stage <= Math.max(1, me.unlockedStages), done = doneSet.has(s + ':' + stage);
-        return `<div class="stage ${open ? '' : 'lock'}"><span>${done ? '✅' : open ? '▶️' : '🔒'}</span><span style="flex:1">المرحلة ${stage}</span>
-        ${open && !done ? `<button class="btn alt" onclick="completeStage('${esc(s)}',${stage})">كمّلتها</button>` : ''}</div>`;
-      }).join('')}</div>`).join('')}
-    </div>
-    <div class="card"><button class="btn ghost" onclick="logout()">تسجيل الخروج</button></div>`;
-  }
-  app.innerHTML = `<div class="wrap">${body}<div id="page"></div></div>${nav()}`;
-  if (view === 'packages') renderPackages();
-  if (view === 'notifications') renderNotifications();
-  if (view === 'admin') renderAdmin();
+  if (view === 'home') body = homeHtml();
+  else if (view === 'subject') body = subjectHtml();
+  else if (view === 'stage') body = stageHtml();
+  app.innerHTML = `<div class="wrap">${topbar()}${trialBar()}${body}<div id="page"></div></div>${nav()}`;
+  const load = async fn => { try { await fn(); } catch (e) { document.getElementById('page').innerHTML = pageError(e); } };
+  if (view === 'packages') load(renderPackages);
+  if (view === 'notifications') load(renderNotifications);
+  if (view === 'competition') load(renderCompetition);
+  if (view === 'admin') load(renderAdmin);
 }
+function homeHtml() {
+  const u = me.user;
+  const doneSet = new Set(me.progress.map(p => p.subject + ':' + p.stage));
+  const totalStages = u.subjects.length * catalog.stagesPerSubject;
+  const pct = totalStages ? Math.round(me.progress.length / totalStages * 100) : 0;
+  let next = null;
+  for (const s of u.subjects) for (let st = 1; st <= catalog.stagesPerSubject; st++)
+    if (!doneSet.has(s + ':' + st)) { next = { s, st }; break; }
+  if (!next && u.subjects.length) next = { s: u.subjects[0], st: 1 };
+  const pkgName = u.packageCode ? (catalog.packages.find(p => p.code === u.packageCode)?.name || u.packageCode) : 'لسه مفيش باقة';
+  return `
+  <section class="greet anim">
+    <div><h1>أهلًا، ${esc(u.name.split(' ')[0])} 👋</h1>
+    <p>${gradeName(u.grade)}${u.track ? ' — ' + esc(trackName(u.grade, u.track)) : ''}${u.specialization ? ' · تخصص: ' + esc(u.specialization) : ''}</p>
+    <p class="small">يلا نكمل من حيث وقفنا؟ باقتك: <b>${esc(pkgName)}</b></p></div>
+    <div class="pills"><span class="pill points">⭐ ${u.points} نقطة</span>
+    <span class="pill streak">🔥 ${me.progress.length} مرحلة منجزة</span></div>
+  </section>
+  ${next ? `<section class="continue-card anim" style="animation-delay:60ms">
+    <div class="continue-text"><small>كمّل من حيث وقفت</small>
+      <h2>${esc(next.s)} — المرحلة ${next.st}</h2>
+      <div class="progressbar"><i style="width:${pct}%"></i></div>
+      <small>أنجزت ${me.progress.length} من ${totalStages} مرحلة (${pct}٪) · المفتوح لك ${Math.max(1, me.unlockedStages)} مراحل في كل مادة</small>
+      <button class="btn white" onclick="openStage(${jsq(next.s)},${next.st})">أكمل الآن ▶</button></div>
+    <div class="continue-art">📚<span class="play">▶</span></div>
+  </section>` : ''}
+  <section class="quick anim" style="animation-delay:120ms">
+    <button onclick="document.getElementById('subjects').scrollIntoView({behavior:'smooth'})"><span>📖</span>محاضراتي</button>
+    <button onclick="go('competition')"><span>📝</span>امتحانات ومسابقة</button>
+    <button onclick="go('assistant')"><span>🤖</span>المساعد</button>
+    <button onclick="go('support')"><span>💬</span>خدمة العملاء</button>
+  </section>
+  <div class="section-head" id="subjects"><h2>موادك الدراسية</h2><span class="small">${u.subjects.length} مواد</span></div>
+  <section class="subjects-grid">
+    ${u.subjects.map((s, i) => {
+      const [icon, bg] = subjectMeta(s);
+      const done = me.progress.filter(p => p.subject === s).length;
+      return `<article class="subject-card anim" style="animation-delay:${i * 70}ms">
+        <div class="subject-icon" style="background:${bg}">${icon}</div>
+        <h3>${esc(s)}</h3><p class="small">${done} من ${catalog.stagesPerSubject} مراحل منجزة</p>
+        <div class="progressbar slim"><i style="width:${done / catalog.stagesPerSubject * 100}%"></i></div>
+        <button class="btn" onclick="openSubject(${jsq(s)})">ابدأ الآن ←</button></article>`;
+    }).join('')}
+  </section>
+  <section class="magic-banner anim">
+    <div class="magic-art">🎁</div>
+    <div style="flex:1"><h3>الصندوق السحري</h3>
+      <p>ادعُ 5 صحابك بكودك <b dir="ltr">${esc(u.inviteCode)}</b> يكملوا أول محاضرة، واكسب باقة مجانًا (60٪ عادية / 40٪ مميزة).</p>
+      <p class="small">دعوات مكتملة: <b>${me.referrals.qualified} من ${me.referrals.needed}</b></p></div>
+    ${me.referrals.claim ? `<span class="badge">طلبك: ${esc(me.referrals.claim.prize)} — ${esc(me.referrals.claim.status)}</span>`
+      : `<button class="btn white" ${me.referrals.qualified < 5 ? 'disabled' : ''} onclick="claimMagic()">افتح الآن 🎁</button>`}
+  </section>
+  <div class="section-head"><h2>باقاتنا</h2><button class="linkbtn" onclick="go('packages')">عرض الكل ←</button></div>
+  <section class="packages-teaser">
+    ${catalog.packages.map((p, i) => `<article class="card subject anim" style="animation-delay:${i * 60}ms">
+      <h3>${esc(p.name)}</h3><div class="price">${p.price} <small>جنيه</small></div>
+      <p class="small">${p.stages ? `تفتح أول ${p.stages} مراحل` : 'تفتح كل المراحل'} في كل مواد صفك</p>
+      <button class="btn alt" onclick="go('packages')">اشحنها</button></article>`).join('')}
+  </section>
+  <div class="card center"><button class="btn ghost" onclick="logout()">تسجيل الخروج</button></div>`;
+}
+function openSubject(s) { currentSubject = s; view = 'subject'; renderShell(); window.scrollTo(0, 0); }
+function subjectHtml() {
+  const s = currentSubject || me.user.subjects[0];
+  const [icon, bg] = subjectMeta(s);
+  const doneSet = new Set(me.progress.map(p => p.subject + ':' + p.stage));
+  return `<button class="linkbtn" onclick="go('home')">→ رجوع للرئيسية</button>
+  <section class="continue-card anim"><div class="continue-text"><small>مادة</small><h2>${esc(s)}</h2>
+    <small>${catalog.stagesPerSubject} مراحل — شرح وأسئلة وامتحان في كل مرحلة</small></div>
+    <div class="continue-art" style="background:${bg}">${icon}</div></section>
+  <section class="card anim">
+    ${Array.from({ length: catalog.stagesPerSubject }, (_, k) => k + 1).map(stage => {
+      const open = stage <= Math.max(1, me.unlockedStages), done = doneSet.has(s + ':' + stage);
+      return `<div class="stage ${open ? '' : 'lock'}"><span class="stage-num">${done ? '✅' : stage}</span>
+        <span style="flex:1"><b>المرحلة ${stage}</b><br><small class="small">${done ? 'منجزة — تقدر تراجعها' : open ? 'شرح + أسئلة بتصحيح فوري' : 'مقفولة — فعّل باقة تفتحها'}</small></span>
+        ${open ? `<button class="btn alt" onclick="openStage(${jsq(s)},${stage})">${done ? 'راجع' : 'ابدأ'} ▶</button>`
+               : `<button class="btn ghost" onclick="go('packages')">🔒 افتح بباقة</button>`}</div>`;
+    }).join('')}
+  </section>`;
+}
+const QUESTION_BANK = {
+  'الرياضيات': [['٢ + ٣ × ٤ = ؟', ['١٤', '٢٠', '٩'], 0], ['جذر ٤٩ = ؟', ['٦', '٧', '٨'], 1], ['٥٠٪ من ٢٠٠ = ؟', ['٥٠', '١٠٠', '١٥٠'], 1]],
+  'الإحصاء': [['متوسط ٢ و٤ و٦ = ؟', ['٣', '٤', '٥'], 1], ['الوسيط لـ ١،٣،٥ هو؟', ['١', '٣', '٥'], 1], ['المنوال هو القيمة؟', ['الأكبر', 'الأصغر', 'الأكثر تكرارًا'], 2]],
+  'الفيزياء': [['وحدة القوة؟', ['نيوتن', 'جول', 'واط'], 0], ['سرعة الضوء تقريبًا؟', ['٣٠٠ ألف كم/ث', '٣٠٠ كم/ث', '٣٠ كم/ث'], 0], ['الطاقة = القدرة × ؟', ['المسافة', 'الزمن', 'الكتلة'], 1]],
+  'الكيمياء': [['رمز الماء؟', ['CO2', 'H2O', 'O2'], 1], ['عدد بروتونات الهيدروجين؟', ['١', '٢', '٨'], 0], ['الرقم الهيدروجيني للمحلول المتعادل؟', ['٠', '٧', '١٤'], 1]],
+  'الأحياء': [['وحدة بناء الكائن الحي؟', ['الخلية', 'النسيج', 'العضو'], 0], ['مكان البناء الضوئي؟', ['الميتوكوندريا', 'البلاستيدة الخضراء', 'النواة'], 1], ['الحمض النووي يختصر؟', ['RNA', 'DNA', 'ATP'], 1]],
+  'اللغة العربية': [['فاعل في «كتب الطالبُ الدرسَ»؟', ['كتب', 'الطالب', 'الدرس'], 1], ['جمع «كتاب»؟', ['كتب', 'كاتبون', 'مكتبات'], 0], ['ضد «سعيد»؟', ['فرحان', 'حزين', 'نشيط'], 1]],
+  'اللغة الأجنبية الأولى': [['Past of "go"?', ['goed', 'went', 'gone to'], 1], ['She ___ to school daily.', ['go', 'goes', 'going'], 1], ['Opposite of "big"?', ['small', 'tall', 'wide'], 0]],
+  'التاريخ': [['قامت ثورة ١٩١٩ بقيادة؟', ['سعد زغلول', 'أحمد عرابي', 'مصطفى كامل'], 0], ['حفر قناة السويس اكتمل سنة؟', ['١٨٦٩', '١٩٥٦', '١٨٨٢'], 0], ['أول رئيس لمصر بعد ثورة ١٩٥٢؟', ['جمال عبد الناصر', 'محمد نجيب', 'أنور السادات'], 1]],
+  'التاريخ المصري': [['قامت ثورة ١٩١٩ بقيادة؟', ['سعد زغلول', 'أحمد عرابي', 'مصطفى كامل'], 0], ['حفر قناة السويس اكتمل سنة؟', ['١٨٦٩', '١٩٥٦', '١٨٨٢'], 0], ['أول رئيس لمصر بعد ثورة ١٩٥٢؟', ['جمال عبد الناصر', 'محمد نجيب', 'أنور السادات'], 1]],
+  'الجغرافيا': [['أطول أنهار العالم؟', ['الأمازون', 'النيل', 'المسيسيبي'], 1], ['عاصمة مصر؟', ['الإسكندرية', 'القاهرة', 'الجيزة'], 1], ['أكبر قارات العالم؟', ['أفريقيا', 'آسيا', 'أوروبا'], 1]],
+  'البرمجة والذكاء الاصطناعي': [['لغة برمجة مشهورة للذكاء الاصطناعي؟', ['بايثون', 'HTML', 'CSS'], 0], ['المتغير يستخدم في؟', ['تخزين قيمة', 'حذف البرنامج', 'إيقاف الجهاز'], 0], ['الذكاء الاصطناعي يعتمد أساسًا على؟', ['البيانات', 'الصدفة', 'الحظ'], 0]],
+  'المحاسبة': [['الأصول = الخصوم + ؟', ['المصروفات', 'حقوق الملكية', 'الإيرادات'], 1], ['قيد الشراء نقدًا يجعل حساب المشتريات؟', ['مدينًا', 'دائنًا', 'صفرًا'], 0], ['الميزانية توضح؟', ['المركز المالي', 'الأرباح فقط', 'المبيعات فقط'], 0]],
+  'إدارة الأعمال': [['أول وظائف الإدارة؟', ['التخطيط', 'الرقابة', 'التوجيه'], 0], ['التسويق يهتم بـ؟', ['احتياجات العميل', 'المخزون فقط', 'الضرائب فقط'], 0], ['الهيكل التنظيمي يوضح؟', ['العلاقات والمسؤوليات', 'الأسعار', 'الأرباح'], 0]],
+  'علم النفس': [['مؤسس التحليل النفسي؟', ['فرويد', 'بافلوف', 'واطسون'], 0], ['التعلم بالملاحظة عند؟', ['باندورا', 'فرويد', 'يونج'], 0], ['الدافعية تعني؟', ['محرك السلوك', 'النسيان', 'الانتباه فقط'], 0]],
+};
+const questionsFor = s => QUESTION_BANK[s] || [
+  ['أفضل طريقة تبدأ بيها مذاكرة درس جديد؟', ['قراءة العناوين والأهداف أولًا', 'حفظ آخر صفحة', 'تخطي الدرس'], 0],
+  ['بعد الشرح، تثبيت المعلومة بيكون بـ؟', ['حل أسئلة', 'النوم فورًا', 'تغيير المادة'], 0],
+  ['لو وقفت في سؤال، تعمل إيه؟', ['ترجع للشرح وتجرب تاني', 'تسيبه خالص', 'تخمن وخلاص'], 0],
+];
+function openStage(s, stage) { currentSubject = s; currentStage = stage; view = 'stage'; renderShell(); window.scrollTo(0, 0); }
+function stageHtml() {
+  const s = currentSubject, stage = currentStage;
+  const qs = questionsFor(s);
+  return `<button class="linkbtn" onclick="openSubject(${jsq(s)})">→ رجوع لمراحل ${esc(s)}</button>
+  <section class="continue-card anim"><div class="continue-text"><small>${esc(s)}</small>
+    <h2>المرحلة ${stage} — شرح وأسئلة</h2>
+    <small>اقرأ الشرح، وبعدين جاوب الأسئلة وتصحيحها فوري. جاوب صح على سؤالين على الأقل وكمّل المرحلة وخد ١٠ نقاط.</small></div>
+    <div class="continue-art">🎬<span class="play">▶</span></div></section>
+  <section class="card anim"><h3 style="margin-top:0">📖 الشرح</h3>
+    <p>شرح المرحلة ${stage} من ${esc(s)} بيتبني دلوقتي درس درس، والمذكرة وفيديو الشرح هيظهروا هنا أول ما يجهزوا. لحد ما يجهزوا، جرّب أسئلة التثبيت دي على أساسيات المادة.</p></section>
+  <form class="card anim" id="quizForm"><h3 style="margin-top:0">📝 أسئلة بتصحيح فوري</h3>
+    ${qs.map(([q, opts], qi) => `<div class="quiz-q"><b>${qi + 1}. ${esc(q)}</b>
+      ${opts.map((o, oi) => `<label class="quiz-opt"><input type="radio" name="q${qi}" value="${oi}"> ${esc(o)}</label>`).join('')}
+      <p class="small quiz-feedback" id="fb${qi}"></p></div>`).join('')}
+    <button class="btn big" style="width:100%">صحّح إجاباتي ✅</button>
+    <div id="quizResult"></div></form>`;
+}
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'quizForm') return;
+  e.preventDefault();
+  const qs = questionsFor(currentSubject);
+  const fd = new FormData(e.target);
+  let score = 0;
+  qs.forEach(([, opts, correct], qi) => {
+    const picked = fd.get('q' + qi);
+    const fb = document.getElementById('fb' + qi);
+    if (picked !== null && Number(picked) === correct) { score++; fb.textContent = '✅ إجابة صح'; fb.className = 'small quiz-feedback ok'; }
+    else { fb.textContent = `❌ الصح: ${opts[correct]}`; fb.className = 'small quiz-feedback bad'; }
+  });
+  const box = document.getElementById('quizResult');
+  if (score >= 2) {
+    box.innerHTML = `<p class="badge">جبت ${score} من ${qs.length} 🎉</p>
+      <button type="button" class="btn big" style="width:100%;margin-top:10px" onclick="completeStage(${jsq(currentSubject)},${currentStage})">كمّلت المرحلة — خد نقاطك ⭐</button>`;
+  } else {
+    box.innerHTML = `<p class="badge warn">جبت ${score} من ${qs.length} — راجع الشرح وحاول تاني، انت قدها 💪</p>`;
+  }
+});
 async function completeStage(subject, stage) {
-  try { const r = await api('/api/progress/complete', { method: 'POST', body: JSON.stringify({ subject, stage }) });
-    toast(`أحسنت! نقاطك بقت ${r.points}`); me = await api('/api/me'); renderShell();
+  try {
+    const r = await api('/api/progress/complete', { method: 'POST', body: JSON.stringify({ subject, stage }) });
+    toast(`أحسنت! نقاطك بقت ${r.points} ⭐`);
+    me = await api('/api/me'); openSubject(subject);
   } catch (e) { toast(e.message); }
 }
 async function claimMagic() {
   try { const r = await api('/api/magic-box/claim', { method: 'POST', body: '{}' }); toast(r.message); me = await api('/api/me'); renderShell(); }
   catch (e) { toast(e.message); }
 }
-async function showCompetition() {
+async function renderCompetition() {
   const d = await api('/api/competitions');
-  document.getElementById('page').innerHTML = `<div class="card"><h3 style="margin-top:0">🏆 المسابقة الأسبوعية</h3>
-    ${d.competitions.length ? d.competitions.map(c => `<p><b>${esc(c.title)}</b> ${c.prize ? '— الجائزة: ' + esc(c.prize) : ''}</p>`).join('') : '<p class="small">لسه مفيش مسابقة شغالة، تابع الإشعارات.</p>'}
-    <h4>الترتيب بالنقاط</h4>${d.leaderboard.map((s, i) => `<div class="stage"><span>${i + 1}</span><span style="flex:1">${esc(s.name)}</span><b>${s.points}</b></div>`).join('') || '<p class="small">لسه مفيش نقاط.</p>'}</div>`;
-  document.getElementById('page').scrollIntoView({ behavior: 'smooth' });
+  document.getElementById('page').innerHTML = `
+  <section class="continue-card anim"><div class="continue-text"><small>امتحانات ومسابقة</small>
+    <h2>🏆 المسابقة الأسبوعية</h2><small>كل مرحلة تكملها تزود نقاطك وترتيبك.</small></div>
+    <div class="continue-art">🏆</div></section>
+  <div class="card anim"><h3 style="margin-top:0">المسابقات الشغالة</h3>
+    ${d.competitions.length ? d.competitions.map(c => `<p><b>${esc(c.title)}</b>${c.prize ? ' — الجائزة: ' + esc(c.prize) : ''}</p>`).join('') : '<p class="small">لسه مفيش مسابقة شغالة، تابع الإشعارات.</p>'}
+    <h4>الترتيب بالنقاط</h4>
+    ${d.leaderboard.length ? d.leaderboard.map((s, i) => `<div class="stage"><span class="stage-num">${i + 1}</span><span style="flex:1">${esc(s.name)}</span><b>⭐ ${s.points}</b></div>`).join('') : '<p class="small">لسه مفيش نقاط — كمّل أول مرحلة وابقى الأول.</p>'}
+    <button class="btn" onclick="go('home')">روح كمّل مرحلة ▶</button></div>`;
 }
 async function renderPackages() {
   const mine = await api('/api/recharge');
   document.getElementById('page').innerHTML = `
-  <div class="hero"><h1>الباقات والشحن</h1><p>حوّل من أي محفظة على الرقم <b dir="ltr">${esc(mine.paymentWalletNumber)}</b> وبعدين ارفع سكرين شوت التحويل هنا.</p></div>
-  <div class="grid">${catalog.packages.map((p, i) => `<div class="card subject" style="animation-delay:${i * 70}ms">
-    <h3 style="margin-top:0">${esc(p.name)}</h3><div class="price">${p.price} جنيه</div>
-    <p class="small">${p.stages ? `تفتح أول ${p.stages} مراحل` : 'تفتح كل المراحل'} في كل مواد صفك</p></div>`).join('')}</div>
-  <form class="card" id="rechargeForm"><h3 style="margin-top:0">طلب شحن باقة</h3>
-    <div class="field"><label>الباقة</label><select name="packageCode">${catalog.packages.map(p => `<option value="${p.code}">${esc(p.name)} — ${p.price} جنيه</option>`).join('')}</select></div>
+  <section class="continue-card anim"><div class="continue-text"><small>الباقات والشحن</small>
+    <h2>🎁 اختار باقتك</h2><small>حوّل من أي محفظة على الرقم <b dir="ltr">${esc(mine.paymentWalletNumber)}</b> وبعدين ارفع سكرين شوت التحويل هنا.</small></div>
+    <div class="continue-art">🎁</div></section>
+  <div class="packages-teaser">${catalog.packages.map((p, i) => `<article class="card subject anim" style="animation-delay:${i * 60}ms">
+    <h3>${esc(p.name)}</h3><div class="price">${p.price} <small>جنيه</small></div>
+    <p class="small">${p.stages ? `تفتح أول ${p.stages} مراحل` : 'تفتح كل المراحل'} في كل مواد صفك</p>
+    <button class="btn alt" onclick="pickPackage('${p.code}')">اخترها</button></article>`).join('')}</div>
+  <form class="card anim" id="rechargeForm"><h3 style="margin-top:0">طلب شحن باقة</h3>
+    <div class="field"><label>الباقة</label><select name="packageCode" id="packageSel">${catalog.packages.map(p => `<option value="${p.code}">${esc(p.name)} — ${p.price} جنيه</option>`).join('')}</select></div>
     <div class="field"><label>رقم المحفظة اللي حوّلت منه</label><input name="senderPhone" inputmode="tel" placeholder="01xxxxxxxxx" required></div>
     <div class="field"><label>سكرين شوت التحويل (صورة لحد 5 ميجا)</label><input name="screenshot" type="file" accept="image/png,image/jpeg,image/webp" required></div>
-    <button class="btn" style="width:100%">ابعت الطلب للإدارة</button></form>
-  <div class="card"><h3 style="margin-top:0">طلباتي</h3>
+    <button class="btn big" style="width:100%">ابعت الطلب للإدارة</button></form>
+  <div class="card anim"><h3 style="margin-top:0">طلباتي</h3>
     ${mine.requests.length ? mine.requests.map(r => `<div class="stage"><span style="flex:1">${esc(catalog.packages.find(p => p.code === r.package_code)?.name || r.package_code)} — ${r.amount} جنيه</span>
-      <span class="badge ${r.status === 'pending' ? 'warn' : r.status === 'rejected' ? 'bad' : ''}">${{pending:'مستني مراجعة',approved:'اتفعّلت ✅',rejected:'اترفض'}[r.status]}</span></div>
+      <span class="badge ${r.status === 'pending' ? 'warn' : r.status === 'rejected' ? 'bad' : ''}">${{pending:'مستني مراجعة',approved:'اتفعّلت ✅',rejected:'اترفض'}[r.status] || esc(r.status)}</span></div>
       ${r.admin_note ? `<p class="small">${esc(r.admin_note)}</p>` : ''}`).join('') : '<p class="small">لسه معملتش طلبات شحن.</p>'}</div>`;
   document.getElementById('rechargeForm').onsubmit = async e => {
     e.preventDefault();
@@ -600,19 +839,33 @@ async function renderPackages() {
     } catch (err) { toast(err.message); }
   };
 }
+function pickPackage(code) {
+  const sel = document.getElementById('packageSel');
+  if (sel) { sel.value = code; sel.scrollIntoView({ behavior: 'smooth', block: 'center' }); toast('تمام، كمّل بيانات الشحن تحت 👇'); }
+}
 async function renderNotifications() {
   const d = await api('/api/notifications');
-  document.getElementById('page').innerHTML = `<div class="hero"><h1>إشعاراتك 🔔</h1><p>محاضرات وباقات ومسابقات وتذكيرات وردود خدمة العملاء</p></div>
-  <div class="card"><div class="row"><span class="spacer"></span><button class="btn alt" onclick="readAll()">علّم الكل كمقروء</button></div>
+  document.getElementById('page').innerHTML = `
+  <section class="continue-card anim"><div class="continue-text"><small>إشعاراتك</small>
+    <h2>🔔 كل جديد عندك</h2><small>محاضرات وباقات ومسابقات وتذكيرات وردود خدمة العملاء</small></div>
+    <div class="continue-art">🔔</div></section>
+  <div class="card anim"><div class="row"><span class="spacer"></span><button class="btn alt" onclick="readAll()">علّم الكل كمقروء</button></div>
   ${d.notifications.length ? d.notifications.map(n => `<div class="notif ${n.is_read ? '' : 'unread'}"><b>${esc(n.title)}</b>
-    <div>${esc(n.body)}</div><div class="small">${esc(n.created_at)}</div></div>`).join('') : '<p class="small">مفيش إشعارات لسه.</p>'}</div>`;
+    <div>${esc(n.body)}</div><div class="small">${esc(String(n.created_at || '').slice(0, 16).replace('T', ' '))}</div></div>`).join('') : '<p class="small">مفيش إشعارات لسه.</p>'}</div>`;
 }
-async function readAll() { await api('/api/notifications/read', { method: 'POST', body: JSON.stringify({ all: true }) }); me.unread = 0; renderShell(); }
-async function logout() { await api('/api/auth/logout', { method: 'POST', body: '{}' }); me = null; render(); }
+async function readAll() {
+  try { await api('/api/notifications/read', { method: 'POST', body: JSON.stringify({ all: true }) }); me.unread = 0; renderShell(); }
+  catch (e) { toast(e.message); }
+}
+async function logout() {
+  try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch {}
+  me = null; view = 'home'; render();
+}
 
 // ===== مكوّن شات واتساب (المساعد وخدمة العملاء ورد الإدارة) =====
 function chatTime(ts) {
-  const d = ts ? new Date(String(ts).replace(' ', 'T') + (String(ts).includes('Z') ? '' : 'Z')) : new Date();
+  let d = new Date();
+  if (ts) { const iso = String(ts).replace(' ', 'T'); d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : iso + 'Z'); if (isNaN(d)) d = new Date(); }
   return d.toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
 }
 function bubbleHtml(body, mine, ts) {
@@ -703,7 +956,7 @@ async function renderAdmin() {
       ${c.status === 'pending' ? `<button class="btn" onclick="decideMagic(${c.id},'approve')">فعّل</button><button class="btn danger" onclick="decideMagic(${c.id},'reject')">ارفض</button>` : `<span class="badge">${c.status}</span>`}</div>`).join('') : '<p class="small">مفيش طلبات صندوق لسه.</p>'}</div>
   <div class="card"><h3 style="margin-top:0">خدمة العملاء</h3>
     ${supportD.threads.length ? supportD.threads.map(t => `<div class="stage"><span style="flex:1"><b>${esc(t.name)}</b><br><span class="small">${esc(t.last_body || '')}</span></span>
-      ${t.unread ? `<span class="badge warn">${t.unread} جديد</span>` : ''}<button class="btn alt" onclick="renderChat('support',${t.user_id})">افتح الشات</button></div>`).join('') : '<p class="small">مفيش رسائل دعم لسه.</p>'}</div>
+      ${t.unread ? `<span class="badge warn">${t.unread} جديد</span>` : ''}<button class="btn alt" onclick="renderChat('support',${jsq(t.user_id)})">افتح الشات</button></div>`).join('') : '<p class="small">مفيش رسائل دعم لسه.</p>'}</div>
   <div class="card"><h3 style="margin-top:0">إضافة محاضرة / مسابقة / تذكير</h3>
     <form id="lessonForm"><div class="row">
       <div class="field" style="flex:1"><label>الصف</label><select name="grade"><option value="1">أولى</option><option value="2">تانية</option><option value="3">تالتة</option></select></div>
@@ -718,13 +971,13 @@ async function renderAdmin() {
   <div class="card" style="overflow-x:auto"><h3 style="margin-top:0">المستخدمون</h3>
     <table><tr><th>الاسم</th><th>البريد / الرقم</th><th>الصف</th><th>الباقة</th><th>نقاط</th><th>الحالة</th><th>إجراءات</th></tr>
     ${usersD.users.map(u => `<tr><td><b>${esc(u.name)}</b>${u.role === 'admin' ? ' 👑' : ''}</td>
-      <td>${esc(u.email)}<br><span class="small">${esc(u.phone)}</span></td><td>${gradeName(u.grade)}</td>
+      <td>${esc(u.email)}<br><span class="small">${esc(u.phone)}</span></td><td>${gradeName(u.grade)}${u.track ? '<br><span class="small">' + esc(trackName(u.grade, u.track)) + '</span>' : ''}${u.specialization ? '<br><span class="small">تخصص: ' + esc(u.specialization) + '</span>' : ''}</td>
       <td>${u.package_code ? esc(catalog.packages.find(p => p.code === u.package_code)?.name || u.package_code) : '—'}</td><td>${u.points}</td>
-      <td>${u.banned ? '<span class="badge bad">محظور</span>' : u.email_verified && u.whatsapp_verified ? '<span class="badge">مؤكد</span>' : '<span class="badge warn">غير مؤكد</span>'}</td>
+      <td>${u.banned ? '<span class="badge bad">محظور</span>' : (u.email_verified || u.whatsapp_verified) ? '<span class="badge">مؤكد</span>' : '<span class="badge warn">غير مؤكد</span>'}</td>
       <td><div class="row">
-        ${u.banned ? `<button class="btn alt" onclick="adminUser(${u.id},'unban')">فك الحظر</button>` : `<button class="btn danger" onclick="adminUser(${u.id},'ban')">حظر</button>`}
+        ${u.banned ? `<button class="btn alt" onclick="adminUser(${jsq(u.id)},'unban')">فك الحظر</button>` : `<button class="btn danger" onclick="adminUser(${jsq(u.id)},'ban')">حظر</button>`}
         <select id="pkg-${u.id}"><option value="">بدون باقة</option>${catalog.packages.map(p => `<option value="${p.code}" ${u.package_code === p.code ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-        <button class="btn alt" onclick="grantPackage(${u.id})">إعطاء/سحب</button></div></td></tr>`).join('')}
+        <button class="btn alt" onclick="grantPackage(${jsq(u.id)})">إعطاء/سحب</button></div></td></tr>`).join('')}
     </table></div>`;
   document.getElementById('settingsForm').onsubmit = async e => { e.preventDefault();
     try { await api('/api/admin/settings', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) }); toast('اتحفظت الإعدادات'); catalog = await api('/api/catalog'); } catch (err) { toast(err.message); } };

@@ -33,7 +33,9 @@ async function sbFetch(path, opts = {}, useAuth = true) {
   if (!r.ok) {
     const msg = (data && (data.msg || data.message || data.error_description || data.error || data.hint)) ||
       'حصل خطأ في Supabase';
-    throw new Error(translateSbError(String(msg)));
+    const err = new Error(translateSbError(String(msg)));
+    if (/email not confirmed/i.test(String(msg))) err.code = 'email_not_confirmed';
+    throw err;
   }
   return data;
 }
@@ -41,7 +43,7 @@ function translateSbError(m) {
   if (/already registered|already exists/i.test(m)) return 'البريد ده متسجل قبل كده، سجل دخول';
   if (/duplicate key.*phone|profiles_phone_key/i.test(m)) return 'الرقم ده متسجل قبل كده، ومينفعش الرقم في حسابين';
   if (/invalid login credentials/i.test(m)) return 'البريد أو كلمة السر غلط';
-  if (/email not confirmed/i.test(m)) return 'أكّد بريدك من رسالة التأكيد اللي وصلتك الأول';
+  if (/email not confirmed/i.test(m)) return 'أكّد بريدك بالرمز اللي وصلك على بريدك الأول';
   if (/token.*expired|otp.*expired/i.test(m)) return 'الرمز انتهى، اطلب رمز جديد';
   if (/invalid.*token|otp/i.test(m)) return 'رمز التأكيد غلط، راجعه';
   return m;
@@ -57,7 +59,7 @@ async function sbCatalog() {
       if (r.key === 'competition_prize') prize = r.value;
     }
   } catch {}
-  return { packages: Object.values(PACKAGES), tracks: TRACKS, tracksByGrade: TRACKS_BY_GRADE, stagesPerSubject: STAGES_PER_SUBJECT,
+  return { packages: Object.values(PACKAGES), tracks: TRACKS, tracksByGrade: TRACKS_BY_GRADE, specializations: SPECIALIZATIONS, stagesPerSubject: STAGES_PER_SUBJECT,
     paymentWalletNumber: wallet, competitionPrize: prize };
 }
 async function supabaseRecharge(fd) {
@@ -96,30 +98,37 @@ async function supabaseApi(path, opts = {}) {
     if (!validEmail(email)) throw new Error('اكتب بريد إلكتروني صح');
     if (!phone) throw new Error('اكتب رقم موبايل مصري صح عليه واتساب (01xxxxxxxxx)');
     if (String(b.password || '').length < 8) throw new Error('كلمة السر 8 حروف على الأقل');
-    await sbFetch('/auth/v1/signup', { method: 'POST', body: {
+    if (Number(b.grade) === 2 && !(SPECIALIZATIONS[b.track] || []).includes(b.specialization))
+      throw new Error('اختار مادة التخصص');
+    const data = await sbFetch('/auth/v1/signup', { method: 'POST', body: {
       email, password: b.password,
       data: { name: String(b.name || '').trim(), phone, grade: Number(b.grade),
               track: Number(b.grade) === 1 ? '' : String(b.track || ''),
+              specialization: Number(b.grade) === 2 ? String(b.specialization || '') : '',
               invite_code: String(b.inviteCode || '') } } }, false);
-    return { message: 'بعتنا رسالة تأكيد على بريدك، افتحها ودوس رابط التأكيد وبعدين سجل دخول هنا. تحقق واتساب هيتفعل بمزود رسمي، ورقمك اتسجل ومينفعش يتكرر.' };
+    if (data && data.access_token) { sbSaveSession(data); return { session: true, message: 'أهلًا بيك في فهمها سهلة 🎉' }; }
+    return { message: 'بعتنا رمز تأكيد على بريدك، دخّله هنا وبس. رقمك اتسجل ومينفعش يتكرر في حسابين.' };
   }
   if (p === '/api/auth/resend' && method === 'POST') {
     await sbFetch('/auth/v1/resend', { method: 'POST',
       body: { type: 'signup', email: String(b.email || '').trim().toLowerCase() } }, false);
-    return { message: 'بعتنا رسالة تأكيد جديدة على بريدك' };
+    return { message: 'بعتنا رمز تأكيد جديد على بريدك' };
   }
   if (p === '/api/auth/verify' && method === 'POST') {
     const session = await sbFetch('/auth/v1/verify', { method: 'POST', body: {
       type: 'signup', email: String(b.email || '').trim().toLowerCase(),
       token: String(b.emailCode || '').trim() } }, false);
     sbSaveSession(session);
-    return { message: 'بريدك اتأكد ✅ سجل دخول دلوقتي' };
+    return { message: 'بريدك اتأكد ✅ أهلًا بيك في فهمها سهلة' };
   }
   if (p === '/api/auth/login' && method === 'POST') {
     const idf = String(b.identifier || '').trim().toLowerCase();
     if (!validEmail(idf)) throw new Error('في النسخة دي سجل دخول ببريدك الإلكتروني');
-    const session = await sbFetch('/auth/v1/token?grant_type=password',
-      { method: 'POST', body: { email: idf, password: b.password } }, false);
+    let session;
+    try {
+      session = await sbFetch('/auth/v1/token?grant_type=password',
+        { method: 'POST', body: { email: idf, password: b.password } }, false);
+    } catch (e) { if (e.code === 'email_not_confirmed') e.email = idf; throw e; }
     sbSaveSession(session);
     try { await sbRpc('get_me'); } catch (e) { sbSaveSession(null); throw e; }
     return { ok: true };
@@ -160,7 +169,7 @@ async function supabaseApi(path, opts = {}) {
     const body = String(b.body || '').trim();
     if (!body) throw new Error('اكتب رسالة صح');
     const reply = assistantReply(body, { name: meData.user.name, grade: meData.user.grade,
-      track: meData.user.track, invite_code: meData.user.inviteCode });
+      track: meData.user.track, specialization: meData.user.specialization, invite_code: meData.user.inviteCode });
     await sbFetch('/rest/v1/assistant_messages', { method: 'POST', body: [
       { user_id: meData.user.id, sender: 'student', body },
       { user_id: meData.user.id, sender: 'assistant', body: reply }] });

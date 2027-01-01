@@ -18,6 +18,10 @@ create table if not exists public.profiles (
   grade int not null check (grade in (1,2,3)),
   -- تانية بكالوريا: medicine/engineering/business/arts — تالتة ثانوي: science/math/arts(أدبي)
   track text check (track in ('medicine','engineering','business','arts','science','math')),
+  -- تانية بكالوريا بس: مادة تخصص واحدة حسب المسار
+  specialization text check (specialization in
+    ('الفيزياء','الرياضيات','الكيمياء','البرمجة والذكاء الاصطناعي',
+     'المحاسبة','إدارة الأعمال','علم النفس','اللغة الأجنبية الثانية')),
   role text not null default 'student' check (role in ('student','admin')),
   banned boolean not null default false,
   whatsapp_verified boolean not null default false,
@@ -33,6 +37,14 @@ create table if not exists public.profiles (
 alter table public.profiles drop constraint if exists profiles_track_check;
 alter table public.profiles add constraint profiles_track_check
   check (track in ('medicine','engineering','business','arts','science','math'));
+
+-- ترحيل: عمود مادة التخصص لتانية بكالوريا (لو الجدول موجود من قبل)
+alter table public.profiles add column if not exists specialization text;
+alter table public.profiles drop constraint if exists profiles_specialization_check;
+alter table public.profiles add constraint profiles_specialization_check
+  check (specialization is null or specialization in
+    ('الفيزياء','الرياضيات','الكيمياء','البرمجة والذكاء الاصطناعي',
+     'المحاسبة','إدارة الأعمال','علم النفس','اللغة الأجنبية الثانية'));
 
 create table if not exists public.notifications (
   id bigint generated always as identity primary key,
@@ -135,16 +147,23 @@ language sql immutable as $$
                    when 'gamda1' then 8 when 'gamda2' then 8 else 0 end;
 $$;
 
-create or replace function public.subjects_for(p_grade int, p_track text) returns text[]
-language sql immutable as $$
+create or replace function public.subjects_for(p_grade int, p_track text, p_specialization text)
+returns text[] language sql immutable as $$
   select case
     when p_grade = 1 then array['اللغة العربية','اللغة الأجنبية الأولى','التاريخ','الرياضيات','العلوم المتكاملة','الفلسفة والمنطق']
-    when p_grade = 2 then array['اللغة العربية','التاريخ المصري','اللغة الأجنبية الأولى'] ||
-      case p_track when 'medicine' then array['الرياضيات','الفيزياء']
-                   when 'engineering' then array['الكيمياء','البرمجة']
-                   when 'business' then array['إدارة الأعمال','المحاسبة']
-                   when 'arts' then array['علم النفس','اللغة الأجنبية الثانية']
-                   else array[]::text[] end
+    when p_grade = 2 then array['اللغة العربية','اللغة الأجنبية الأولى','التاريخ المصري'] ||
+      case
+        -- مادة تخصص مختارة وصحيحة للمسار: تظهر لوحدها
+        when p_track = 'medicine'    and p_specialization in ('الفيزياء','الرياضيات') then array[p_specialization]
+        when p_track = 'engineering' and p_specialization in ('الكيمياء','البرمجة والذكاء الاصطناعي') then array[p_specialization]
+        when p_track = 'business'    and p_specialization in ('المحاسبة','إدارة الأعمال') then array[p_specialization]
+        when p_track = 'arts'        and p_specialization in ('علم النفس','اللغة الأجنبية الثانية') then array[p_specialization]
+        -- حسابات قديمة من غير تخصص: الخياران (توافق رجعي)
+        when p_track = 'medicine'    then array['الفيزياء','الرياضيات']
+        when p_track = 'engineering' then array['الكيمياء','البرمجة والذكاء الاصطناعي']
+        when p_track = 'business'    then array['المحاسبة','إدارة الأعمال']
+        when p_track = 'arts'        then array['علم النفس','اللغة الأجنبية الثانية']
+        else array[]::text[] end
     when p_grade = 3 then case p_track
                       when 'science' then array['اللغة العربية','اللغة الأجنبية الأولى','الأحياء','الكيمياء','الفيزياء']
                       when 'math' then array['اللغة العربية','اللغة الأجنبية الأولى','الرياضيات','الكيمياء','الفيزياء']
@@ -152,6 +171,12 @@ language sql immutable as $$
                       else array[]::text[] end
     else array[]::text[]
   end;
+$$;
+
+-- توافق رجعي: النسخة القديمة بمعاملين
+create or replace function public.subjects_for(p_grade int, p_track text) returns text[]
+language sql immutable as $$
+  select public.subjects_for(p_grade, p_track, null);
 $$;
 
 create or replace function public.notify(p_user uuid, p_type text, p_title text, p_body text default '')
@@ -181,6 +206,7 @@ declare
   v_inviter uuid;
   v_grade int := (new.raw_user_meta_data->>'grade')::int;
   v_track text := nullif(new.raw_user_meta_data->>'track','');
+  v_spec text := nullif(new.raw_user_meta_data->>'specialization','');
 begin
   if v_grade not in (1,2,3)
      or (v_grade = 1 and v_track is not null)
@@ -188,9 +214,20 @@ begin
      or (v_grade = 3 and (v_track is null or v_track not in ('science','math','arts'))) then
     raise exception 'اختار الصف والمسار/الشعبة صح';
   end if;
+  if v_grade = 2 then
+    if v_spec is null
+       or (v_track = 'medicine'    and v_spec not in ('الفيزياء','الرياضيات'))
+       or (v_track = 'engineering' and v_spec not in ('الكيمياء','البرمجة والذكاء الاصطناعي'))
+       or (v_track = 'business'    and v_spec not in ('المحاسبة','إدارة الأعمال'))
+       or (v_track = 'arts'        and v_spec not in ('علم النفس','اللغة الأجنبية الثانية')) then
+      raise exception 'اختار مادة التخصص';
+    end if;
+  else
+    v_spec := null;
+  end if;
   select id into v_inviter from public.profiles
    where invite_code = upper(coalesce(new.raw_user_meta_data->>'invite_code',''));
-  insert into public.profiles(id,name,email,phone,grade,track,role,invite_code,referred_by)
+  insert into public.profiles(id,name,email,phone,grade,track,specialization,role,invite_code,referred_by)
   values (
     new.id,
     coalesce(new.raw_user_meta_data->>'name','طالب'),
@@ -198,6 +235,7 @@ begin
     new.raw_user_meta_data->>'phone',
     v_grade,
     v_track,
+    v_spec,
     case when lower(new.email) = 'mohamedalaanm1@gmail.com' then 'admin' else 'student' end,
     'FS' || upper(substr(md5(random()::text || new.id::text),1,6)),
     v_inviter
@@ -277,10 +315,10 @@ begin
   select * into v_claim from public.magic_claims where user_id = p.id;
   return jsonb_build_object(
     'user', jsonb_build_object('id',p.id,'name',p.name,'email',p.email,'phone',p.phone,
-      'grade',p.grade,'track',p.track,'role',p.role,'banned',p.banned,
+      'grade',p.grade,'track',p.track,'specialization',p.specialization,'role',p.role,'banned',p.banned,
       'emailVerified',true,'whatsappVerified',p.whatsapp_verified,
       'packageCode',p.package_code,'packageUntil',p.package_until,'points',p.points,
-      'inviteCode',p.invite_code,'subjects',to_jsonb(public.subjects_for(p.grade,p.track))),
+      'inviteCode',p.invite_code,'subjects',to_jsonb(public.subjects_for(p.grade,p.track,p.specialization))),
     'unlockedStages', case when p.package_code is null or p.package_until < now() then 0
                            else public.package_stages(p.package_code) end,
     'progress', coalesce((select jsonb_agg(jsonb_build_object('subject',subject,'stage',stage))
@@ -298,7 +336,7 @@ declare p public.profiles; v_before int; v_inserted int;
 begin
   select * into p from public.profiles where id = auth.uid() and not banned;
   if not found then raise exception 'سجل دخول الأول'; end if;
-  if not (p_subject = any(public.subjects_for(p.grade,p.track))) then
+  if not (p_subject = any(public.subjects_for(p.grade,p.track,p.specialization))) then
     raise exception 'المادة دي مش من موادك'; end if;
   if p_stage < 1 or p_stage > 8 then raise exception 'مرحلة غير صحيحة'; end if;
   if p_stage > greatest(1, case when p.package_code is null or p.package_until < now()
