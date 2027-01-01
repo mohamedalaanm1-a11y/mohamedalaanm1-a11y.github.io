@@ -274,3 +274,6 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px;borde
 .model-card:hover{transform:translateY(-4px);box-shadow:0 12px 24px rgba(2,119,189,.18)}
 .model-card.done{background:#e8f5e9;border-color:#a5d6a7}
 .model-card b{color:#013a63;font-size:17px}.model-card small{color:#4d7ca3;font-weight:700}
+
+.locked-card{opacity:.75;filter:saturate(.4)}
+.locked-card .subject-icon{background:#eceff1!important}

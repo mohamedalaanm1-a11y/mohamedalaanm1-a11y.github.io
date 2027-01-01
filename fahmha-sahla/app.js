@@ -78,13 +78,13 @@ function monthTasks(progress, subjects) {
   return { perSubject, total, requiredTotal: MONTH_TASKS_REQUIRED_TOTAL, missing,
     eligible: subjects.length > 0 && total >= MONTH_TASKS_REQUIRED_TOTAL && missing.length === 0 };
 }
-const TREASURE_COST = 100;
-// جدول الكنز: [النقاط, الاحتمال %] — المجموع 100% (5=50% و50=3%)
-const TREASURE_TABLE = [[5,50],[10,20],[15,12],[20,8],[25,4],[30,2],[40,1],[50,3]];
-function rollTreasure(rand = Math.random()) {
+// نقاط المحاضرة: كل محاضرة تخلصها لأول مرة تكسب نقاط عشوائية بالنسب دي
+// [النقاط, الاحتمال %] — المجموع 100% (5=50% و50=3%). الصندوق السحري هو اللي بيجيب الباقات.
+const LECTURE_POINTS_TABLE = [[5,50],[10,20],[15,12],[20,8],[25,4],[30,2],[40,1],[50,3]];
+function rollLecturePoints(rand = Math.random()) {
   let acc = 0;
-  for (const [points, pct] of TREASURE_TABLE) { acc += pct; if (rand * 100 < acc) return points; }
-  return TREASURE_TABLE[TREASURE_TABLE.length - 1][0];
+  for (const [points, pct] of LECTURE_POINTS_TABLE) { acc += pct; if (rand * 100 < acc) return points; }
+  return LECTURE_POINTS_TABLE[LECTURE_POINTS_TABLE.length - 1][0];
 }
 // جوائز الامتحان الشامل: 111 رابح
 function examPrizeForRank(rank) {
@@ -206,6 +206,8 @@ function assistantReply(text, user) {
   if (/(شحن|تحويل|محفظ|ادفع|دفع)/.test(t)) return `للشحن: حوّل من أي محفظة على الرقم ${DB.settings.paymentWalletNumber}، وبعدين من قسم الباقات اختار باقتك واكتب رقم المحفظة اللي حوّلت منه وارفع سكرين شوت التحويل. الإدارة تراجع وتفعّل، وهيوصلك إشعار بالنتيجة. ملحوظة: دي نسخة تجريبية على جهازك، فطلب الشحن هنا للتجربة بس.`;
   if (/(ماد|مواد|منهج|محاضر)/.test(t)) return `موادك المختارة في ${gradeName(user.grade)}: ${subjectsFor(user.grade, user.track, user.specialization, user.chosen_subjects || user.chosenSubjects).join('، ')}. كل مادة فيها ${STAGES_PER_SUBJECT} مراحل، وتقدر تعدّل موادك المختارة من حسابك من غير ما سعر الباقة يقل.`;
   if (/(صندوق|دعو|صحاب|اصحاب|أصحاب)/.test(t)) return `الصندوق السحري: ادعُ 5 من صحابك بكودك (${user.invite_code})، ولما يسجلوا ويكملوا أول محاضرة افتح الصندوق: 60% باقة عادية و40% مميزة، والتفعيل بعد مراجعة الإدارة.`;
+  if (/(نقط|نقاط|كنز)/.test(t)) return 'نقاطك بتجيلك من المحاضرات: كل محاضرة تخلصها لأول مرة تكسب نقاط عشوائية من 5 لـ50 نقطة (5 نقاط باحتمال 50%، و50 نقطة باحتمال 3%). أما الصندوق السحري فهو اللي بيجيب الباقات: ادعُ 5 صحابك واكسب باقة عادية 60% أو مميزة 40%.';
+  if (/(ذاكر|مقفول|اشترك)/.test(t)) return 'قسم «ذاكر 📚» فيه موادك المختارة ومحاضراتها، وبيفتح لما تشترك في باقة. العادية 30 جنيه تفتح مرحلتين، المميزة 55 تفتح 5، والجامدة أوي 155 تفتح الكل.';
   if (/(امتحان|مسابق)/.test(t)) return 'الامتحان الشهري في قسم «امتحن»: دورة كل 28 يوم، ولكل مادة مختارة 4 نماذج وكل نموذج 15 سؤال، ومحاولة واحدة بس لكل نموذج. الشرط تخلص مهام الشهر: محاضرة على الأقل في كل مادة مختارة و4 محاضرات إجمالًا. والامتحان بيقفل أول يوم في الدورة الجديدة.';
   return 'فهمتك. أنا لسه بتعلم أرد على أسئلة المنهج بالتفصيل، لكن أقدر أساعدك دلوقتي في الباقات والشحن والمواد والصندوق السحري. ولو دي مشكلة في حسابك، ابعت لخدمة العملاء وهترد عليك الإدارة هنا.';
 }
@@ -389,17 +391,21 @@ async function localApi(path, opts = {}) {
     const u = requireUser(), subject = String(b.subject || ''), stage = Number(b.stage);
     if (!subjectsFor(u.grade, u.track, u.specialization, u.chosen_subjects).includes(subject)) throw new Error('المادة دي مش من موادك المختارة');
     if (!Number.isInteger(stage) || stage < 1 || stage > STAGES_PER_SUBJECT) throw new Error('مرحلة غير صحيحة');
-    if (stage > Math.max(1, unlockedStages(u))) throw new Error('المرحلة دي مقفولة، فعّل باقة تفتحها');
+    if (!unlockedStages(u)) throw new Error('قسم ذاكر مقفول — اشترك في باقة عشان تفتح المحاضرات');
+    if (stage > unlockedStages(u)) throw new Error('المرحلة دي مقفولة، باقتك الحالية ما بتفتحهاش — رقّي الباقة');
     const before = DB.progress.filter(pr => pr.user_id === u.id).length;
+    let pointsEarned = 0;
     if (!DB.progress.some(pr => pr.user_id === u.id && pr.subject === subject && pr.stage === stage)) {
-      DB.progress.push({ user_id: u.id, subject, stage }); u.points += 10;
+      DB.progress.push({ user_id: u.id, subject, stage });
+      pointsEarned = rollLecturePoints(); u.points += pointsEarned;
+      notify(u.id, 'points', `كسبت ${pointsEarned} نقطة ⭐`, `خلصت محاضرة ${stage} من ${subject}، رصيدك بقى ${u.points} نقطة`);
     }
     if (before === 0 && u.referred_by) {
       const qualified = DB.users.filter(r => r.referred_by === u.referred_by &&
         DB.progress.some(pr => pr.user_id === r.id)).length;
       notify(u.referred_by, 'referral', 'صديقك كمل أول محاضرة 🎉', `بقى عندك ${qualified} من 5 للصندوق السحري`);
     }
-    saveDb(); return { points: u.points };
+    saveDb(); return { points: u.points, pointsEarned, balance: u.points };
   }
   if (p === '/api/profile/subjects' && method === 'POST') {
     const u = requireUser();
@@ -490,18 +496,6 @@ async function localApi(path, opts = {}) {
     saveDb();
     const mine = rankedExamAttempts().find(a => a.user_id === u.id);
     return { score, total, rank: mine ? mine.rank : null };
-  }
-  if (p === '/api/treasure/open' && method === 'POST') {
-    const u = requireUser();
-    if (u.points < TREASURE_COST)
-      throw new Error(`محتاج ${TREASURE_COST} نقطة عشان تفتح الكنز، نقاطك دلوقتي ${u.points}`);
-    const reward = rollTreasure();
-    u.points = u.points - TREASURE_COST + reward;
-    DB.treasureOpens.push({ id: nextId(), user_id: u.id, cost: TREASURE_COST,
-      reward, balance_after: u.points, created_at: nowIso() });
-    notify(u.id, 'treasure', 'فتحت الكنز 🪙', `كسبت ${reward} نقطة، رصيدك بقى ${u.points} نقطة`);
-    saveDb();
-    return { reward, balance: u.points, cost: TREASURE_COST };
   }
   if (p === '/api/recharge' && method === 'GET') {
     const u = requireUser();
@@ -907,7 +901,7 @@ function nav() {
   const item = (v, icon, label) => `<button class="${view === v ? 'on' : ''}" onclick="go('${v}')"><span class="navicon">${icon}</span>${label}${v === 'notifications' && me.unread ? `<span class="dot">${me.unread}</span>` : ''}</button>`;
   return `<nav class="bottomnav">
     ${item('home', '🏠', 'الرئيسية')}
-    ${item('assistant', '🤖', 'المساعد')}
+    ${item('zaker', '📚', 'ذاكر')}
     <button class="center-gift ${view === 'packages' ? 'on' : ''}" onclick="go('packages')" aria-label="الباقات"><span>🎁</span><small>الباقات</small></button>
     ${item('notifications', '🔔', 'إشعارات')}
     ${item('support', '💬', 'خدمة العملاء')}
@@ -937,6 +931,7 @@ function renderShell() {
   const u = me.user;
   let body = '';
   if (view === 'home') body = homeHtml();
+  else if (view === 'zaker') body = zakerHtml();
   else if (view === 'subject') body = subjectHtml();
   else if (view === 'stage') body = stageHtml();
   app.innerHTML = `<div class="wrap">${topbar()}${trialBar()}${body}<div id="page"></div></div>${nav()}`;
@@ -945,7 +940,7 @@ function renderShell() {
   if (view === 'notifications') load(renderNotifications);
   if (view === 'competition') load(renderCompetition);
   if (view === 'exam') load(renderExam);
-  if (view === 'treasure') load(renderTreasure);
+  if (view === 'points') load(renderPoints);
   if (view === 'profile') load(renderProfile);
   if (view === 'admin') load(renderAdmin);
 }
@@ -960,11 +955,11 @@ function homeHtml() {
   if (!next && u.subjects.length) next = { s: u.subjects[0], st: 1 };
   const pkgName = u.packageCode ? (catalog.packages.find(p => p.code === u.packageCode)?.name || u.packageCode) : 'لسه مفيش باقة';
   const sections = [
-    ['📖', 'موادي ومحاضراتي', `${u.subjects.length} مواد · شرح وأسئلة وامتحان في كل مرحلة`, "document.getElementById('subjects').scrollIntoView({behavior:'smooth'})"],
+    ['📚', 'ذاكر', me.unlockedStages ? `${u.subjects.length} موادك المختارة · شرح وأسئلة وامتحان في كل محاضرة` : 'موادك المختارة مقفولة — اشترك في باقة عشان تفتحها 🔒', "go('zaker')"],
     ['📝', 'امتحن — الشهري', (() => { const t = monthTasks(me.progress, u.subjects); return t.eligible ? 'مهام الشهر خلصت ✅ خش امتحن نماذجك' : `مهام الشهر: ${t.total} محاضرات · فاضل مواد: ${t.missing.length}`; })(), "go('exam')"],
     ['👤', 'حسابي وموادي المختارة', `${u.subjects.length} مواد ظاهرة لك · عدّل اختيارك`, "go('profile')"],
-    ['🪙', 'كنز النقاط', `نقاطك ⭐ ${u.points} من ${TREASURE_COST} — افتح الكنز واكسب`, "go('treasure')"],
-    ['🎁', 'الصندوق السحري', `دعوات مكتملة ${me.referrals.qualified} من ${me.referrals.needed} · باقة مجانًا`, "document.getElementById('magic').scrollIntoView({behavior:'smooth'})"],
+    ['⭐', 'نقاطي', `رصيدك ${u.points} نقطة · كل محاضرة تكسبك من 5 لـ50 نقطة`, "go('points')"],
+    ['🎁', 'الصندوق السحري', `بيجيب باقات · دعوات مكتملة ${me.referrals.qualified} من ${me.referrals.needed}`, "go('points')"],
     ['💎', 'الباقات', 'العادية 30 · المميزة 55 · الجامدة أوي 155 جنيه', "go('packages')"],
     ['🏆', 'المسابقة والترتيب', 'نافس صحابك بالنقاط وشوف مركزك', "go('competition')"],
     ['🤖', 'المساعد الذكي', 'اسأله عن أي درس أو عن المنصة', "go('assistant')"],
@@ -980,65 +975,77 @@ function homeHtml() {
     <div class="steps">
       <div><span>1️⃣</span><b>اتعلم</b><small>شرح كل درس ببساطة</small></div>
       <div><span>2️⃣</span><b>اتدرب وامتحن</b><small>أسئلة بمستويات وتصحيح فوري</small></div>
-      <div><span>3️⃣</span><b>اكسب</b><small>نقاط وكنز وجوائز حقيقية</small></div>
+      <div><span>3️⃣</span><b>اكسب</b><small>نقاط من كل محاضرة وباقات من الصندوق</small></div>
     </div>
   </section>
   <section class="points-treasure anim" style="animation-delay:60ms">
     <div style="flex:1"><h3>⭐ نقاطك: ${u.points} نقطة</h3>
-      <p class="small">كل محاضرة تخلصها بـ10 نقاط. اجمع ${TREASURE_COST} وافتح الكنز واكسب من 5 لـ50 نقطة 🪙 · مراحل منجزة: 🔥 ${me.progress.length}</p>
-      <div class="progressbar slim gold"><i style="width:${Math.min(100, u.points / TREASURE_COST * 100)}%"></i></div></div>
-    <button class="btn gold" onclick="go('treasure')">${u.points >= TREASURE_COST ? 'افتح الكنز 🪙' : 'شوف الكنز'}</button>
+      <p class="small">كل محاضرة تخلصها لأول مرة تكسبك نقاط عشوائية من 5 لـ50 نقطة ⭐ · محاضرات منجزة: 🔥 ${me.progress.length}</p></div>
+    <button class="btn gold" onclick="go('points')">نقاطي والصندوق 🎁</button>
   </section>
-  ${next ? `<section class="continue-card anim" style="animation-delay:120ms">
+  ${next && me.unlockedStages ? `<section class="continue-card anim" style="animation-delay:120ms">
     <div class="continue-text"><small>كمّل من حيث وقفت</small>
       <h2>${esc(next.s)} — المرحلة ${next.st}</h2>
       <div class="progressbar"><i style="width:${pct}%"></i></div>
-      <small>أنجزت ${me.progress.length} من ${totalStages} مرحلة (${pct}٪) · المفتوح لك ${Math.max(1, me.unlockedStages)} مراحل في كل مادة</small>
+      <small>أنجزت ${me.progress.length} من ${totalStages} مرحلة (${pct}٪) · المفتوح لك ${me.unlockedStages} مراحل في كل مادة</small>
       <button class="btn white" onclick="openStage(${jsq(next.s)},${next.st})">أكمل الآن ▶</button></div>
     <div class="continue-art">📚<span class="play">▶</span></div>
-  </section>` : ''}
+  </section>` : `<section class="continue-card anim" style="animation-delay:120ms">
+    <div class="continue-text"><small>ذاكر 📚</small>
+      <h2>🔒 موادك مقفولة لحد ما تشترك</h2>
+      <small>اشترك في باقة عشان تفتح ذاكر ومحاضرات موادك المختارة وتكسب نقاط من كل محاضرة.</small>
+      <button class="btn white" onclick="go('packages')">شوف الباقات 🎁</button></div>
+    <div class="continue-art">🔒</div>
+  </section>`}
   <div class="section-head"><h2>أقسام المنصة</h2><span class="small">دوس على أي قسم</span></div>
   <section class="section-cards">
     ${sections.map(([icon, title, desc, act], i) => `<button class="sec-card anim" style="animation-delay:${i * 60}ms" onclick="${act}">
       <span class="sec-icon">${icon}</span><b>${title}</b><small>${desc}</small></button>`).join('')}
   </section>
-  <div class="section-head" id="subjects"><h2>موادك الدراسية</h2><span class="small">${u.subjects.length} مواد</span></div>
+  <div class="card center"><button class="btn ghost" onclick="logout()">تسجيل الخروج</button></div>`;
+}
+function zakerHtml() {
+  const u = me.user;
+  const hasPackage = me.unlockedStages > 0;
+  return `
+  <section class="continue-card anim"><div class="continue-text"><small>ذاكر 📚</small>
+    <h2>${hasPackage ? 'موادك المختارة جاهزة للمذاكرة' : '🔒 اشترك في باقة عشان تفتح ذاكر'}</h2>
+    <small>${hasPackage
+      ? `باقتك فاتحة ${me.unlockedStages} مراحل في كل مادة · كل محاضرة تخلصها تكسبك من 5 لـ50 نقطة ⭐`
+      : 'موادك المختارة تحت، بس المحاضرات مقفولة لحد ما تشترك في باقة.'}</small>
+    ${hasPackage ? '' : '<button class="btn white" onclick="go(\'packages\')">اشترك في باقة 🎁</button>'}</div>
+    <div class="continue-art">📚</div></section>
+  <div class="section-head"><h2>موادك المختارة</h2><span class="small">${u.subjects.length} مواد</span></div>
   <section class="subjects-grid">
     ${u.subjects.map((s, i) => {
       const [icon, bg] = subjectMeta(s);
       const done = me.progress.filter(p => p.subject === s).length;
-      return `<article class="subject-card anim" style="animation-delay:${i * 70}ms">
-        <div class="subject-icon" style="background:${bg}">${icon}</div>
-        <h3>${esc(s)}</h3><p class="small">${done} من ${catalog.stagesPerSubject} مراحل منجزة</p>
+      return `<article class="subject-card anim ${hasPackage ? '' : 'locked-card'}" style="animation-delay:${i * 70}ms">
+        <div class="subject-icon" style="background:${bg}">${hasPackage ? icon : '🔒'}</div>
+        <h3>${esc(s)}</h3><p class="small">${hasPackage ? `${done} من ${catalog.stagesPerSubject} مراحل منجزة` : 'مقفولة — اشترك في باقة عشان تفتحها'}</p>
         <div class="progressbar slim"><i style="width:${done / catalog.stagesPerSubject * 100}%"></i></div>
-        <button class="btn" onclick="openSubject(${jsq(s)})">ابدأ الآن ←</button></article>`;
+        ${hasPackage
+          ? `<button class="btn" onclick="openSubject(${jsq(s)})">ابدأ الآن ←</button>`
+          : `<button class="btn ghost" onclick="go('packages')">🔒 افتح بباقة</button>`}</article>`;
     }).join('')}
   </section>
-  <section class="magic-banner anim" id="magic">
-    <div class="magic-art">🎁</div>
-    <div style="flex:1"><h3>الصندوق السحري</h3>
-      <p>ادعُ 5 صحابك بكودك <b dir="ltr">${esc(u.inviteCode)}</b> يكملوا أول محاضرة، واكسب باقة مجانًا (60٪ عادية / 40٪ مميزة).</p>
-      <p class="small">دعوات مكتملة: <b>${me.referrals.qualified} من ${me.referrals.needed}</b></p></div>
-    ${me.referrals.claim ? `<span class="badge">طلبك: ${esc(me.referrals.claim.prize)} — ${esc(me.referrals.claim.status)}</span>`
-      : `<button class="btn white" ${me.referrals.qualified < 5 ? 'disabled' : ''} onclick="claimMagic()">افتح الآن 🎁</button>`}
-  </section>
-  <div class="card center"><button class="btn ghost" onclick="logout()">تسجيل الخروج</button></div>`;
+  <p class="small center">عاوز تغيّر موادك؟ عدّلها من <button class="linkbtn" onclick="go('profile')">حسابي وموادي المختارة</button> — سعر الباقة ثابت ومش بيقل.</p>`;
 }
 function openSubject(s) { currentSubject = s; view = 'subject'; renderShell(); window.scrollTo(0, 0); }
 function subjectHtml() {
   const s = currentSubject || me.user.subjects[0];
   const [icon, bg] = subjectMeta(s);
   const doneSet = new Set(me.progress.map(p => p.subject + ':' + p.stage));
-  return `<button class="linkbtn" onclick="go('home')">→ رجوع للرئيسية</button>
+  return `<button class="linkbtn" onclick="go('zaker')">→ رجوع لذاكر 📚</button>
   <section class="continue-card anim"><div class="continue-text"><small>مادة</small><h2>${esc(s)}</h2>
     <small>${catalog.stagesPerSubject} مراحل — شرح وأسئلة وامتحان في كل مرحلة</small></div>
     <div class="continue-art" style="background:${bg}">${icon}</div></section>
   <section class="card anim">
     ${Array.from({ length: catalog.stagesPerSubject }, (_, k) => k + 1).map(stage => {
-      const open = stage <= Math.max(1, me.unlockedStages), done = doneSet.has(s + ':' + stage);
+      const open = stage <= me.unlockedStages, done = doneSet.has(s + ':' + stage);
       return `<div class="stage ${open ? '' : 'lock'}"><span class="stage-num">${done ? '✅' : stage}</span>
-        <span style="flex:1"><b>المرحلة ${stage}</b><br><small class="small">${done ? 'منجزة — تقدر تراجعها' : open ? 'شرح + أسئلة بتصحيح فوري' : 'مقفولة — فعّل باقة تفتحها'}</small></span>
-        ${open ? `<button class="btn alt" onclick="openStage(${jsq(s)},${stage})">${done ? 'راجع' : 'ابدأ'} ▶</button>`
+        <span style="flex:1"><b>المرحلة ${stage}</b><br><small class="small">${done ? 'منجزة — تقدر تراجعها' : open ? 'شرح + أسئلة بتصحيح فوري' : me.unlockedStages ? 'مقفولة — رقّي باقتك تفتحها' : 'مقفولة — اشترك في باقة عشان تفتح ذاكر'}</small></span>
+        ${open || done ? `<button class="btn alt" onclick="openStage(${jsq(s)},${stage})">${done ? 'راجع' : 'ابدأ'} ▶</button>`
                : `<button class="btn ghost" onclick="go('packages')">🔒 افتح بباقة</button>`}</div>`;
     }).join('')}
   </section>`;
@@ -1365,7 +1372,14 @@ function pickQuestions(subject, seedStr, count) {
     return { subject, q, opts, correct, level: level || 'متوسط' };
   });
 }
-function openStage(s, stage) { currentSubject = s; currentStage = stage; view = 'stage'; renderShell(); window.scrollTo(0, 0); }
+function openStage(s, stage) {
+  const done = me.progress.some(x => x.subject === s && x.stage === stage);
+  if (!done && stage > me.unlockedStages) {
+    toast(me.unlockedStages ? 'المرحلة دي مقفولة على باقتك — رقّي الباقة 🔒' : 'ذاكر مقفول — اشترك في باقة عشان تفتح المحاضرات 🔒');
+    return go(me.unlockedStages ? 'zaker' : 'packages');
+  }
+  currentSubject = s; currentStage = stage; view = 'stage'; renderShell(); window.scrollTo(0, 0);
+}
 // ===== محرك الأسئلة بأسلوب لعبة (تصميم ٢): قلوب + سلسلة حماس + كروت ملونة =====
 let quizState = null;
 const stagePracticeDone = new Set();
@@ -1516,7 +1530,7 @@ function stageHtml() {
   <section class="points-treasure anim">
     <div style="flex:1"><h3>⭐ نقاطك: ${me.user.points} · تقدمك في المحاضرة ${pct}٪</h3>
       <div class="progressbar slim gold"><i style="width:${pct}%"></i></div>
-      <small class="small">${done ? 'المحاضرة منجزة ✅ تقدر تراجعها في أي وقت' : 'كمّل أجزاء الدرس بالترتيب وخد ١٠ نقاط'}</small></div>
+      <small class="small">${done ? 'المحاضرة منجزة ✅ تقدر تراجعها في أي وقت' : 'كمّل أجزاء الدرس بالترتيب واكسب من ٥ لـ٥٠ نقطة ⭐'}</small></div>
     <span class="badge">${done ? '✅ منجزة' : '🔥 كمّل'}</span>
   </section>
   <section class="card anim"><h3 style="margin-top:0">🗂️ أجزاء الدرس</h3>
@@ -1595,7 +1609,7 @@ function startStageExam() {
 async function completeStage(subject, stage) {
   try {
     const r = await api('/api/progress/complete', { method: 'POST', body: JSON.stringify({ subject, stage }) });
-    toast(`أحسنت! نقاطك بقت ${r.points} ⭐`);
+    toast(r.pointsEarned ? `🎉 كسبت ${r.pointsEarned} نقطة! رصيدك بقى ${r.balance ?? r.points} نقطة ⭐` : `المحاضرة دي منجزة قبل كده ✅ نقاطك ${r.points} ⭐`);
     me = await api('/api/me'); openSubject(subject);
   } catch (e) { toast(e.message); }
 }
@@ -1730,54 +1744,30 @@ function startMonthlyModel(subject, model, monthKey) {
     },
   });
 }
-// ===== كنز النقاط =====
-async function renderTreasure() {
+// ===== نقاطي + الصندوق السحري (بيجيب باقات) =====
+async function renderPoints() {
   me = await api('/api/me');
-  const pts = me.user.points;
+  const u = me.user, pts = u.points;
   document.getElementById('page').innerHTML = `
-  <section class="continue-card treasure-hero anim"><div class="continue-text"><small>كنز النقاط</small>
-    <h2>🪙 افتح الكنز واكسب نقاط</h2>
-    <small>رصيدك: ⭐ ${pts} نقطة — فتح الكنز بيكلف ${TREASURE_COST} نقطة ويرجع لك من 5 لـ50 نقطة.</small>
-    <div class="progressbar"><i style="width:${Math.min(100, pts / TREASURE_COST * 100)}%"></i></div>
-    <small>${pts >= TREASURE_COST ? 'تقدر تفتح الكنز دلوقتي ✅' : `فاضلك ${TREASURE_COST - pts} نقطة — كل محاضرة تخلصها بـ10 نقاط`}</small></div>
-    <div class="continue-art" id="treasureArt">🪙</div></section>
-  <section class="card center anim">
-    <div class="treasure-chest" id="treasureChest">🧰</div>
-    <div id="treasureResult">${pts >= TREASURE_COST
-      ? '<p>الكنز مستنيك! دوس افتح وجرّب حظك.</p>'
-      : `<p class="small">اجمع ${TREASURE_COST} نقطة الأول من إكمال المحاضرات.</p>`}</div>
-    <button class="btn big gold" id="treasureBtn" ${pts < TREASURE_COST ? 'disabled' : ''}
-      onclick="openTreasure()">افتح الكنز بـ${TREASURE_COST} نقطة 🪙</button>
-    <button class="btn ghost" onclick="go('home')">كمّل محاضرات واجمع نقاط ▶</button>
-  </section>
-  <section class="card anim"><h3 style="margin-top:0">🎲 احتمالات الكنز</h3>
-    ${TREASURE_TABLE.map(([points, pct]) => `<div class="stage">
+  <section class="continue-card treasure-hero anim"><div class="continue-text"><small>نقاطي ⭐</small>
+    <h2>رصيدك: ${pts} نقطة</h2>
+    <small>نقاطك بتجيلك من المحاضرات: كل محاضرة تخلصها لأول مرة تكسبك نقاط عشوائية من 5 لـ50 نقطة حسب النسب تحت. محاضرات منجزة: 🔥 ${me.progress.length}</small></div>
+    <div class="continue-art">⭐</div></section>
+  <section class="card anim"><h3 style="margin-top:0">🎲 نقاط المحاضرة — نسب الكسب</h3>
+    ${LECTURE_POINTS_TABLE.map(([points, pct]) => `<div class="stage">
       <span class="stage-num">⭐</span><span style="flex:1"><b>${points} نقطة</b></span>
       <span class="badge">${pct}٪</span></div>`).join('')}
-    <p class="small">النتيجة عشوائية وبتتحسب في السيرفر، وكل فتحة بتتسجل في حسابك.</p>
+    <p class="small">النتيجة عشوائية وبتتحسب في السيرفر أول ما تخلص المحاضرة، وكل محاضرة بتديك نقاط مرة واحدة بس.</p>
+    <button class="btn big" style="width:100%" onclick="go('zaker')">روح ذاكر واكسب نقاط 📚</button>
+  </section>
+  <section class="magic-banner anim" id="magic">
+    <div class="magic-art">🎁</div>
+    <div style="flex:1"><h3>الصندوق السحري بيجيب باقات 🎁</h3>
+      <p>ادعُ 5 صحابك بكودك <b dir="ltr">${esc(u.inviteCode)}</b> يسجلوا ويكملوا أول محاضرة، وافتح الصندوق واكسب باقة مجانًا: <b>60٪ العادية / 40٪ المميزة</b>.</p>
+      <p class="small">دعوات مكتملة: <b>${me.referrals.qualified} من ${me.referrals.needed}</b></p></div>
+    ${me.referrals.claim ? `<span class="badge">طلبك: ${esc(me.referrals.claim.prize)} — ${esc(me.referrals.claim.status)}</span>`
+      : `<button class="btn white" ${me.referrals.qualified < 5 ? 'disabled' : ''} onclick="claimMagic()">افتح الصندوق 🎁</button>`}
   </section>`;
-}
-async function openTreasure() {
-  const btn = document.getElementById('treasureBtn');
-  const chest = document.getElementById('treasureChest');
-  const box = document.getElementById('treasureResult');
-  if (btn) btn.disabled = true;
-  if (chest) chest.classList.add('shaking');
-  if (box) box.innerHTML = '<p>الكنز بيفتح… 🪙✨</p>';
-  try {
-    const r = await api('/api/treasure/open', { method: 'POST', body: '{}' });
-    await new Promise(res => setTimeout(res, 1100));
-    if (chest) { chest.classList.remove('shaking'); chest.textContent = '🎉'; }
-    if (box) box.innerHTML = `<div class="price">+${r.reward} نقطة ⭐</div>
-      <p>مبروك! رصيدك بقى <b>${r.balance} نقطة</b>.</p>`;
-    toast(`كسبت ${r.reward} نقطة من الكنز 🪙`);
-    me = await api('/api/me');
-    setTimeout(() => { if (view === 'treasure') renderTreasure(); }, 2600);
-  } catch (e) {
-    if (chest) chest.classList.remove('shaking');
-    if (btn) btn.disabled = false;
-    toast(e.message);
-  }
 }
 async function distributeMonthlyPrizes() {
   if (!confirm('توزيع جوائز الامتحان الشهري للدورة الحالية على أول 111 وتفعيل باقاتهم؟ التوزيع بيحصل مرة واحدة بس لكل دورة ومينفعش يتعاد.')) return;
@@ -1914,7 +1904,7 @@ async function renderAdmin() {
     ['طلبات شحن مستنية', s.rechargePending], ['شحن مقبول', s.rechargeApproved], ['قيمة المقبول (جنيه)', s.rechargeApprovedValue],
     ['رسائل دعم غير مقروءة', s.supportOpen], ['إشعارات', s.notifications], ['محاضرات مضافة', s.lessons],
     ['مسابقات', s.competitions], ['صندوق سحري مستني', s.magicPending], ['مراحل مكتملة', s.progressDone],
-    ['محاولات الامتحان الشهري', s.monthlyAttempts ?? s.examAttempts ?? 0], ['فتحات الكنز', s.treasureOpens ?? 0]];
+    ['محاولات الامتحان الشهري', s.monthlyAttempts ?? s.examAttempts ?? 0], ['نقاط موزعة (فتحات قديمة)', s.treasureOpens ?? 0]];
   document.getElementById('page').innerHTML = `
   <div class="hero"><h1>لوحة الإدارة 🛠️</h1><p>كل إحصائيات وطلبات فهمها سهلة في مكان واحد</p></div>
   <div class="grid">${statCards.map(([k, v], i) => `<div class="card subject" style="animation-delay:${i * 40}ms"><div class="small">${k}</div><div class="price">${v}</div></div>`).join('')}</div>

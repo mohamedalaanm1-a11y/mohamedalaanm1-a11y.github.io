@@ -161,7 +161,6 @@ async function supabaseApi(path, opts = {}) {
   if (p === '/api/exam/submit')
     return sbRpc('submit_exam', { p_score: Number(b.score), p_total: Number(b.total),
       p_duration: Number(b.duration) || 0 });
-  if (p === '/api/treasure/open') return sbRpc('open_treasure');
   if (p === '/api/admin/exam-prizes') return sbRpc('admin_distribute_exam_prizes');
   if (p === '/api/admin/monthly-exam-prizes')
     return sbRpc('admin_distribute_monthly_prizes',

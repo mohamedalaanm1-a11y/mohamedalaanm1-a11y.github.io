@@ -1207,3 +1207,70 @@ grant execute on function
   public.admin_distribute_monthly_prizes(int),
   public.current_month_key()
 to authenticated;
+
+-- ============================================================
+-- نقاط المحاضرة العشوائية + قفل «ذاكر» (نفس migration-zaker-points.sql)
+-- ============================================================
+-- فهمها سهلة — ترحيل: نقاط المحاضرة العشوائية + قفل «ذاكر» لحد الاشتراك
+-- شغّله مرة واحدة في Supabase SQL Editor. آمن لإعادة التشغيل.
+-- النسب دي نقاط بتجيلك من إكمال المحاضرة (مش كنز بيتفتح بـ100 نقطة):
+-- 5=50%، 10=20%، 15=12%، 20=8%، 25=4%، 30=2%، 40=1%، 50=3%.
+-- الصندوق السحري هو اللي بيجيب الباقات (claim_magic زي ما هو: 60% عادية / 40% مميزة).
+-- قسم «ذاكر» مقفول لحد ما الطالب يشترك في باقة: مفيش مرحلة مجانية.
+
+create or replace function public.complete_stage(p_subject text, p_stage int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  p public.profiles;
+  v_before int;
+  v_inserted int;
+  v_unlocked int;
+  v_roll numeric;
+  v_earned int := 0;
+begin
+  select * into p from public.profiles where id = auth.uid() and not banned;
+  if not found then raise exception 'سجل دخول الأول'; end if;
+  if not (p_subject = any(public.subjects_for_chosen(
+      p.grade, p.track, p.specialization, p.chosen_subjects))) then
+    raise exception 'المادة دي مش من موادك المختارة'; end if;
+  if p_stage < 1 or p_stage > 8 then raise exception 'مرحلة غير صحيحة'; end if;
+  v_unlocked := case when p.package_code is null or p.package_until < now()
+                     then 0 else public.package_stages(p.package_code) end;
+  if v_unlocked = 0 then
+    raise exception 'قسم ذاكر مقفول — اشترك في باقة عشان تفتح المحاضرات'; end if;
+  if p_stage > v_unlocked then
+    raise exception 'المرحلة دي مقفولة، باقتك الحالية ما بتفتحهاش — رقّي الباقة'; end if;
+  select count(*) into v_before from public.progress where user_id = p.id;
+  insert into public.progress(user_id,subject,stage) values (p.id,p_subject,p_stage)
+  on conflict do nothing;
+  get diagnostics v_inserted = row_count;
+  if v_inserted > 0 then
+    -- نقاط المحاضرة العشوائية بالنسب المتفق عليها، مرة واحدة لأول إكمال
+    v_roll := random() * 100;
+    v_earned := case when v_roll < 50 then 5
+                     when v_roll < 70 then 10
+                     when v_roll < 82 then 15
+                     when v_roll < 90 then 20
+                     when v_roll < 94 then 25
+                     when v_roll < 96 then 30
+                     when v_roll < 97 then 40
+                     else 50 end;
+    update public.profiles set points = points + v_earned
+     where id = p.id returning points into p.points;
+    perform public.notify(p.id, 'points',
+      'كسبت ' || v_earned || ' نقطة ⭐',
+      'خلصت محاضرة ' || p_stage || ' من ' || p_subject ||
+      '، رصيدك بقى ' || p.points || ' نقطة');
+  end if;
+  if v_before = 0 and p.referred_by is not null then
+    perform public.notify(p.referred_by,'referral','صديقك كمل أول محاضرة 🎉','تقدمك في الصندوق السحري زاد');
+  end if;
+  return jsonb_build_object('points', p.points, 'pointsEarned', v_earned,
+                            'balance', p.points);
+end $$;
+
+grant execute on function public.complete_stage(text,int) to authenticated;
+
+-- إلغاء آلية فتح الكنز بـ100 نقطة: الدالة والجدول يفضلوا موجودين بدون ضرر،
+-- بس محدش يقدر يناديها من التطبيق بعد كده.
+revoke execute on function public.open_treasure() from authenticated;
