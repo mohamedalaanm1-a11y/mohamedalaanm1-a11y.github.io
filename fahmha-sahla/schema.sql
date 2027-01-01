@@ -731,6 +731,36 @@ begin
 end $$;
 
 
+-- صلاحيات الجداول: RLS بيقيد الصفوف، والـGRANT بيفتح الجدول أصلًا
+-- (من غيرها بيطلع permission denied for table ...)
+grant select on public.profiles to authenticated;
+grant select, update on public.notifications to authenticated;
+grant select on public.recharge_requests to authenticated;
+grant select, insert, update on public.support_messages to authenticated;
+grant select, insert on public.assistant_messages to authenticated;
+grant select on public.progress to authenticated;
+grant select on public.magic_claims to authenticated;
+grant select on public.lessons to anon, authenticated;
+grant select on public.competitions to anon, authenticated;
+grant select on public.settings to anon, authenticated;
+grant select on public.exam_attempts to authenticated;
+grant select on public.treasure_opens to authenticated;
+-- whatsapp_codes: مفيش وصول مباشر، RPC بس
+grant usage, select on all sequences in schema public to authenticated;
+
+-- الإدارة تبعت رسالة لطالب معين (خدمة عملاء + إشعار)
+create or replace function public.admin_send_message(p_user uuid, p_body text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'دي صفحة الإدارة بس'; end if;
+  if p_body is null or btrim(p_body) = '' then raise exception 'اكتب الرسالة'; end if;
+  if not exists (select 1 from public.profiles where id = p_user) then
+    raise exception 'الطالب مش موجود'; end if;
+  insert into public.support_messages(user_id, sender, body) values (p_user, 'admin', btrim(p_body));
+  perform public.notify(p_user, 'support', 'رسالة من إدارة فهمها سهلة 💬', left(btrim(p_body), 140));
+  return jsonb_build_object('ok', true);
+end $$;
+
 -- صلاحيات التنفيذ: المسجلين بس (والإدارة بتتفحص جوه الدوال)
 revoke all on function public.notify(uuid,text,text,text) from public, anon, authenticated;
 revoke all on function public.notify_admins(text,text,text) from public, anon, authenticated;
@@ -745,5 +775,6 @@ grant execute on function public.get_me(), public.complete_stage(text,int),
   public.admin_add_lesson(int,text,int,text), public.admin_add_competition(text),
   public.admin_remind(text,text), public.is_admin(),
   public.exam_leaderboard(), public.submit_exam(int,int,int),
-  public.admin_distribute_exam_prizes(), public.open_treasure()
+  public.admin_distribute_exam_prizes(), public.open_treasure(),
+  public.admin_send_message(uuid,text)
 to authenticated;

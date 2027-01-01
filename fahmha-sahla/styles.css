@@ -181,3 +181,27 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px;borde
 .treasure-chest{font-size:88px;line-height:1.2}
 .treasure-chest.shaking{animation:shake .45s infinite}
 @keyframes shake{0%,100%{transform:rotate(0) scale(1)}25%{transform:rotate(-7deg) scale(1.06)}75%{transform:rotate(7deg) scale(1.06)}}
+/* الرئيسية الجديدة: شرح التطبيق + أقسام */
+.hero-explain{background:linear-gradient(140deg,#e1f5fe,#fff 65%);border:2px solid #b3e5fc;border-radius:28px;
+  padding:24px 20px;text-align:center;box-shadow:0 14px 32px rgba(2,119,189,.16);margin-bottom:16px}
+.hero-badge{font-size:44px;animation:bob 2.2s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+.hero-explain h1{margin:6px 0 2px;font-size:30px;color:#013a63}
+.hero-slogan{font-size:19px;font-weight:900;color:#0277bd;margin:2px 0}
+.hero-explain p{color:#33617f;margin:6px 0}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:16px}
+.steps div{background:#fff;border-radius:18px;padding:14px 6px;box-shadow:0 5px 16px rgba(2,119,189,.12)}
+.steps span{font-size:26px;display:block}.steps b{display:block;color:#01579b;margin:4px 0}
+.steps small{color:#4d7ca3}
+.points-treasure{display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:linear-gradient(120deg,#fff8e1,#fff);
+  border:2px solid #ffe082;border-radius:24px;padding:18px;margin-bottom:16px;box-shadow:0 10px 26px rgba(255,160,0,.18)}
+.points-treasure h3{margin:0 0 4px;color:#e65100}
+.section-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-bottom:8px}
+.sec-card{background:#fff;border:0;border-radius:22px;padding:18px 12px;text-align:center;
+  box-shadow:0 6px 18px rgba(2,119,189,.13);transition:transform .18s,box-shadow .18s;color:#12314e}
+.sec-card:hover{transform:translateY(-5px) scale(1.02);box-shadow:0 14px 28px rgba(2,119,189,.22)}
+.sec-card:active{transform:scale(.97)}
+.sec-icon{font-size:38px;display:block;margin-bottom:8px}
+.sec-card b{display:block;color:#01579b;font-size:16px;margin-bottom:4px}
+.sec-card small{color:#4d7ca3;line-height:1.5;display:block}
+@media(max-width:520px){.section-cards{grid-template-columns:repeat(2,1fr)}.steps{grid-template-columns:repeat(3,1fr);gap:6px}}

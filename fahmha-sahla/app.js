@@ -526,6 +526,15 @@ async function localApi(path, opts = {}) {
     DB.users.filter(u => !u.banned).forEach(u => notify(u.id, 'competition', 'مسابقة جديدة 🏆', comp.title));
     saveDb(); return { ok: true };
   }
+  if (p === '/api/admin/send-message' && method === 'POST') {
+    requireAdmin();
+    const target = userById(Number(b.userId)), body = String(b.body || '').trim();
+    if (!target) throw new Error('اختار طالب صح');
+    if (!body) throw new Error('اكتب الرسالة');
+    DB.support.push({ id: nextId(), user_id: target.id, sender: 'admin', body, is_read: 0, created_at: nowIso() });
+    notify(target.id, 'support', 'رسالة من إدارة فهمها سهلة 💬', body.slice(0, 140));
+    saveDb(); return { ok: true };
+  }
   if (p === '/api/admin/remind' && method === 'POST') {
     requireAdmin();
     const targets = DB.users.filter(u => !u.banned);
@@ -540,7 +549,14 @@ const app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const jsq = s => "'" + String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 let catalog = null, me = null, view = 'home', currentSubject = null, currentStage = null, pendingEmail = '';
-function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3600); }
+function friendlyError(msg) {
+  const m = String(msg ?? '');
+  if (/permission denied|row-level security/i.test(m)) return 'الصلاحية دي لسه بتتظبط من الإدارة، جرّب تاني بعد شوية 🙏';
+  if (/failed to fetch|networkerror/i.test(m)) return 'النت ضعيف أو انقطع، شيّك على اتصالك وحاول تاني';
+  if (/^[\x00-\x7F]+$/.test(m) && /[a-z]/i.test(m)) return 'حصلت مشكلة صغيرة، حاول تاني 🙏';
+  return m;
+}
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = friendlyError(msg); t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3600); }
 const api = (path, opts) => SUPABASE_MODE ? supabaseApi(path, opts) : localApi(path, opts);
 async function viewScreenshotAny(id, path) {
   try { if (SUPABASE_MODE) return await supabaseViewScreenshot(path); return await viewScreenshot(id); }
@@ -718,7 +734,7 @@ function topbar() {
     </div></header>`;
 }
 function pageError(e) {
-  return `<div class="card center"><h3>حصلت مشكلة 😕</h3><p class="small">${esc(e.message || e)}</p>
+  return `<div class="card center"><h3>حصلت مشكلة 😕</h3><p class="small">${esc(friendlyError(e.message || e))}</p>
     <button class="btn" onclick="go(view)">حاول تاني</button></div>`;
 }
 function renderShell() {
@@ -748,15 +764,36 @@ function homeHtml() {
     if (!doneSet.has(s + ':' + st)) { next = { s, st }; break; }
   if (!next && u.subjects.length) next = { s: u.subjects[0], st: 1 };
   const pkgName = u.packageCode ? (catalog.packages.find(p => p.code === u.packageCode)?.name || u.packageCode) : 'لسه مفيش باقة';
+  const sections = [
+    ['📖', 'موادي ومحاضراتي', `${u.subjects.length} مواد · شرح وأسئلة وامتحان في كل مرحلة`, "document.getElementById('subjects').scrollIntoView({behavior:'smooth'})"],
+    ['📝', 'امتحن — الشامل', `خلصت ${Math.min(me.progress.length, EXAM_REQUIRED_LECTURES)} من ${EXAM_REQUIRED_LECTURES} محاضرات · 111 رابح`, "go('exam')"],
+    ['🪙', 'كنز النقاط', `نقاطك ⭐ ${u.points} من ${TREASURE_COST} — افتح الكنز واكسب`, "go('treasure')"],
+    ['🎁', 'الصندوق السحري', `دعوات مكتملة ${me.referrals.qualified} من ${me.referrals.needed} · باقة مجانًا`, "document.getElementById('magic').scrollIntoView({behavior:'smooth'})"],
+    ['💎', 'الباقات', 'العادية 30 · المميزة 55 · الجامدة أوي 155 جنيه', "go('packages')"],
+    ['🏆', 'المسابقة والترتيب', 'نافس صحابك بالنقاط وشوف مركزك', "go('competition')"],
+    ['🤖', 'المساعد الذكي', 'اسأله عن أي درس أو عن المنصة', "go('assistant')"],
+    ['💬', 'خدمة العملاء', 'كلّمنا لو وقفت معاك أي حاجة', "go('support')"],
+    ['🔔', 'الإشعارات', me.unread ? `عندك ${me.unread} إشعار جديد` : 'كل جديد هيوصلك هنا', "go('notifications')"],
+  ];
   return `
-  <section class="greet anim">
-    <div><h1>أهلًا، ${esc(u.name.split(' ')[0])} 👋</h1>
-    <p>${gradeName(u.grade)}${u.track ? ' — ' + esc(trackName(u.grade, u.track)) : ''}${u.specialization ? ' · تخصص: ' + esc(u.specialization) : ''}</p>
-    <p class="small">يلا نكمل من حيث وقفنا؟ باقتك: <b>${esc(pkgName)}</b></p></div>
-    <div class="pills"><span class="pill points">⭐ ${u.points} نقطة</span>
-    <span class="pill streak">🔥 ${me.progress.length} مرحلة منجزة</span></div>
+  <section class="hero-explain anim">
+    <div class="hero-badge">💡</div>
+    <h1>أهلًا، ${esc(u.name.split(' ')[0])} 👋</h1>
+    <p class="hero-slogan">فهمها سهلة — شرح بسيط وامتحان يطمنك</p>
+    <p>${gradeName(u.grade)}${u.track ? ' — ' + esc(trackName(u.grade, u.track)) : ''}${u.specialization ? ' · تخصص: ' + esc(u.specialization) : ''} · باقتك: <b>${esc(pkgName)}</b></p>
+    <div class="steps">
+      <div><span>1️⃣</span><b>اتعلم</b><small>شرح كل درس ببساطة</small></div>
+      <div><span>2️⃣</span><b>اتدرب وامتحن</b><small>أسئلة بمستويات وتصحيح فوري</small></div>
+      <div><span>3️⃣</span><b>اكسب</b><small>نقاط وكنز وجوائز حقيقية</small></div>
+    </div>
   </section>
-  ${next ? `<section class="continue-card anim" style="animation-delay:60ms">
+  <section class="points-treasure anim" style="animation-delay:60ms">
+    <div style="flex:1"><h3>⭐ نقاطك: ${u.points} نقطة</h3>
+      <p class="small">كل محاضرة تخلصها بـ10 نقاط. اجمع ${TREASURE_COST} وافتح الكنز واكسب من 5 لـ50 نقطة 🪙 · مراحل منجزة: 🔥 ${me.progress.length}</p>
+      <div class="progressbar slim gold"><i style="width:${Math.min(100, u.points / TREASURE_COST * 100)}%"></i></div></div>
+    <button class="btn gold" onclick="go('treasure')">${u.points >= TREASURE_COST ? 'افتح الكنز 🪙' : 'شوف الكنز'}</button>
+  </section>
+  ${next ? `<section class="continue-card anim" style="animation-delay:120ms">
     <div class="continue-text"><small>كمّل من حيث وقفت</small>
       <h2>${esc(next.s)} — المرحلة ${next.st}</h2>
       <div class="progressbar"><i style="width:${pct}%"></i></div>
@@ -764,12 +801,10 @@ function homeHtml() {
       <button class="btn white" onclick="openStage(${jsq(next.s)},${next.st})">أكمل الآن ▶</button></div>
     <div class="continue-art">📚<span class="play">▶</span></div>
   </section>` : ''}
-  <section class="quick anim" style="animation-delay:120ms">
-    <button onclick="document.getElementById('subjects').scrollIntoView({behavior:'smooth'})"><span>📖</span>محاضراتي</button>
-    <button onclick="go('exam')"><span>📝</span>امتحن</button>
-    <button onclick="go('treasure')"><span>🪙</span>الكنز</button>
-    <button onclick="go('competition')"><span>🏆</span>مسابقة</button>
-    <button onclick="go('assistant')"><span>🤖</span>المساعد</button>
+  <div class="section-head"><h2>أقسام المنصة</h2><span class="small">دوس على أي قسم</span></div>
+  <section class="section-cards">
+    ${sections.map(([icon, title, desc, act], i) => `<button class="sec-card anim" style="animation-delay:${i * 60}ms" onclick="${act}">
+      <span class="sec-icon">${icon}</span><b>${title}</b><small>${desc}</small></button>`).join('')}
   </section>
   <div class="section-head" id="subjects"><h2>موادك الدراسية</h2><span class="small">${u.subjects.length} مواد</span></div>
   <section class="subjects-grid">
@@ -783,36 +818,13 @@ function homeHtml() {
         <button class="btn" onclick="openSubject(${jsq(s)})">ابدأ الآن ←</button></article>`;
     }).join('')}
   </section>
-  <section class="exam-banner anim">
-    <div class="magic-art">📝</div>
-    <div style="flex:1"><h3>امتحن — الامتحان الشامل 🏆</h3>
-      <p>خلّص ${EXAM_REQUIRED_LECTURES} محاضرات وخش الامتحان الشامل. 111 رابح: الأول الباقة الجامدة أوي، و10 بعده المميزة، و100 بعدهم العادية — كلها مجانًا.</p>
-      <p class="small">خلصت <b>${Math.min(me.progress.length, EXAM_REQUIRED_LECTURES)} من ${EXAM_REQUIRED_LECTURES} محاضرات</b></p>
-      <div class="progressbar slim"><i style="width:${Math.min(100, me.progress.length / EXAM_REQUIRED_LECTURES * 100)}%"></i></div></div>
-    <button class="btn" onclick="go('exam')">${me.progress.length >= EXAM_REQUIRED_LECTURES ? 'امتحن دلوقتي 📝' : 'شوف الشروط'}</button>
-  </section>
-  <section class="treasure-banner anim">
-    <div class="magic-art">🪙</div>
-    <div style="flex:1"><h3>كنز النقاط</h3>
-      <p>كل محاضرة تخلصها بـ10 نقاط. اجمع ${TREASURE_COST} نقطة وافتح الكنز واكسب من 5 لـ50 نقطة.</p>
-      <p class="small">نقاطك: <b>⭐ ${u.points} من ${TREASURE_COST}</b></p>
-      <div class="progressbar slim gold"><i style="width:${Math.min(100, u.points / TREASURE_COST * 100)}%"></i></div></div>
-    <button class="btn gold" onclick="go('treasure')">${u.points >= TREASURE_COST ? 'افتح الكنز 🪙' : 'شوف الكنز'}</button>
-  </section>
-  <section class="magic-banner anim">
+  <section class="magic-banner anim" id="magic">
     <div class="magic-art">🎁</div>
     <div style="flex:1"><h3>الصندوق السحري</h3>
       <p>ادعُ 5 صحابك بكودك <b dir="ltr">${esc(u.inviteCode)}</b> يكملوا أول محاضرة، واكسب باقة مجانًا (60٪ عادية / 40٪ مميزة).</p>
       <p class="small">دعوات مكتملة: <b>${me.referrals.qualified} من ${me.referrals.needed}</b></p></div>
     ${me.referrals.claim ? `<span class="badge">طلبك: ${esc(me.referrals.claim.prize)} — ${esc(me.referrals.claim.status)}</span>`
       : `<button class="btn white" ${me.referrals.qualified < 5 ? 'disabled' : ''} onclick="claimMagic()">افتح الآن 🎁</button>`}
-  </section>
-  <div class="section-head"><h2>باقاتنا</h2><button class="linkbtn" onclick="go('packages')">عرض الكل ←</button></div>
-  <section class="packages-teaser">
-    ${catalog.packages.map((p, i) => `<article class="card subject anim" style="animation-delay:${i * 60}ms">
-      <h3>${esc(p.name)}</h3><div class="price">${p.price} <small>جنيه</small></div>
-      <p class="small">${p.stages ? `تفتح أول ${p.stages} مراحل` : 'تفتح كل المراحل'} في كل مواد صفك</p>
-      <button class="btn alt" onclick="go('packages')">اشحنها</button></article>`).join('')}
   </section>
   <div class="card center"><button class="btn ghost" onclick="logout()">تسجيل الخروج</button></div>`;
 }
@@ -1214,6 +1226,16 @@ async function renderAdmin() {
   <div class="card"><h3 style="margin-top:0">الصندوق السحري</h3>
     ${magicD.claims.length ? magicD.claims.map(c => `<div class="stage"><span style="flex:1"><b>${esc(c.name)}</b> كسب ${esc(catalog.packages.find(p => p.code === c.prize_package)?.name || c.prize_package)}</span>
       ${c.status === 'pending' ? `<button class="btn" onclick="decideMagic(${c.id},'approve')">فعّل</button><button class="btn danger" onclick="decideMagic(${c.id},'reject')">ارفض</button>` : `<span class="badge">${c.status}</span>`}</div>`).join('') : '<p class="small">مفيش طلبات صندوق لسه.</p>'}</div>
+  <div class="card" id="sendMsgCard"><h3 style="margin-top:0">✉️ ابعت رسالة لطالب معين</h3>
+    <div class="field"><label>دوّر بالاسم أو البريد أو الرقم</label>
+      <input id="userSearch" placeholder="اكتب جزء من الاسم..." oninput="filterAdminUsers()"></div>
+    <form id="sendMsgForm">
+      <div class="field"><label>الطالب</label><select name="userId" id="sendMsgUser" required>
+        ${usersD.users.map(u => `<option value="${esc(u.id)}" data-search="${esc((u.name + ' ' + u.email + ' ' + u.phone).toLowerCase())}">${esc(u.name)} — ${esc(u.email)}</option>`).join('')}
+      </select></div>
+      <div class="field"><label>الرسالة</label><textarea name="body" rows="3" required placeholder="اكتب رسالتك للطالب..."></textarea></div>
+      <button class="btn">ابعت الرسالة 💬</button>
+      <p class="small">الرسالة هتوصله في خدمة العملاء ومعاها إشعار.</p></form></div>
   <div class="card"><h3 style="margin-top:0">خدمة العملاء</h3>
     ${supportD.threads.length ? supportD.threads.map(t => `<div class="stage"><span style="flex:1"><b>${esc(t.name)}</b><br><span class="small">${esc(t.last_body || '')}</span></span>
       ${t.unread ? `<span class="badge warn">${t.unread} جديد</span>` : ''}<button class="btn alt" onclick="renderChat('support',${jsq(t.user_id)})">افتح الشات</button></div>`).join('') : '<p class="small">مفيش رسائل دعم لسه.</p>'}</div>
@@ -1226,7 +1248,7 @@ async function renderAdmin() {
       <button class="btn">انشر المحاضرة وابعت إشعار</button></form>
     <form id="compForm" style="margin-top:14px"><div class="field"><label>مسابقة جديدة</label><input name="title" placeholder="مسابقة الأسبوع" required></div>
       <button class="btn alt">انشر المسابقة وابعت إشعار</button></form>
-    <form id="remindForm" style="margin-top:14px"><div class="field"><label>تذكير لكل الطلاب</label><input name="body" placeholder="مثال: امتحان شامل بكرة" required></div>
+    <form id="remindForm" style="margin-top:14px"><div class="field"><label>📣 إشعار لكل الطلاب (برودكاست)</label><input name="body" placeholder="مثال: امتحان شامل بكرة" required></div>
       <button class="btn alt">ابعت التذكير</button></form></div>
   <div class="card" style="overflow-x:auto"><h3 style="margin-top:0">المستخدمون</h3>
     <table><tr><th>الاسم</th><th>البريد / الرقم</th><th>الصف</th><th>الباقة</th><th>نقاط</th><th>الحالة</th><th>إجراءات</th></tr>
@@ -1237,8 +1259,12 @@ async function renderAdmin() {
       <td><div class="row">
         ${u.banned ? `<button class="btn alt" onclick="adminUser(${jsq(u.id)},'unban')">فك الحظر</button>` : `<button class="btn danger" onclick="adminUser(${jsq(u.id)},'ban')">حظر</button>`}
         <select id="pkg-${u.id}"><option value="">بدون باقة</option>${catalog.packages.map(p => `<option value="${p.code}" ${u.package_code === p.code ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-        <button class="btn alt" onclick="grantPackage(${jsq(u.id)})">إعطاء/سحب</button></div></td></tr>`).join('')}
+        <button class="btn alt" onclick="grantPackage(${jsq(u.id)})">إعطاء/سحب</button>
+        <button class="btn alt" onclick="messageUser(${jsq(u.id)})">✉️ رسالة</button></div></td></tr>`).join('')}
     </table></div>`;
+  document.getElementById('sendMsgForm').onsubmit = async e => { e.preventDefault();
+    const b = Object.fromEntries(new FormData(e.target));
+    try { await api('/api/admin/send-message', { method: 'POST', body: JSON.stringify(b) }); toast('اتبعتت الرسالة ✅'); e.target.reset(); } catch (err) { toast(err.message); } };
   document.getElementById('settingsForm').onsubmit = async e => { e.preventDefault();
     try { await api('/api/admin/settings', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) }); toast('اتحفظت الإعدادات'); catalog = await api('/api/catalog'); } catch (err) { toast(err.message); } };
   document.getElementById('lessonForm').onsubmit = async e => { e.preventDefault();
@@ -1249,6 +1275,18 @@ async function renderAdmin() {
   document.getElementById('remindForm').onsubmit = async e => { e.preventDefault();
     const b = Object.fromEntries(new FormData(e.target));
     try { const r = await api('/api/admin/remind', { method: 'POST', body: JSON.stringify({ title: 'تذكير من فهمها سهلة', body: b.body }) }); toast(`اتبعت التذكير لـ${r.sent} طالب`); } catch (err) { toast(err.message); } };
+}
+function filterAdminUsers() {
+  const q = document.getElementById('userSearch').value.trim().toLowerCase();
+  const sel = document.getElementById('sendMsgUser');
+  let first = null;
+  for (const o of sel.options) { o.hidden = q && !o.dataset.search.includes(q); if (!o.hidden && !first) first = o; }
+  if (first) sel.value = first.value;
+}
+function messageUser(id) {
+  const sel = document.getElementById('sendMsgUser');
+  if (sel) sel.value = id;
+  document.getElementById('sendMsgCard')?.scrollIntoView({ behavior: 'smooth' });
 }
 async function decideRecharge(id, action) {
   const note = action === 'reject' ? prompt('سبب الرفض (هيوصل للطالب):') || '' : '';

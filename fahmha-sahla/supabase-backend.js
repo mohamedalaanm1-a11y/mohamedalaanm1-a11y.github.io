@@ -46,6 +46,14 @@ function translateSbError(m) {
   if (/email not confirmed/i.test(m)) return 'أكّد بريدك بالرمز اللي وصلك على بريدك الأول';
   if (/token.*expired|otp.*expired/i.test(m)) return 'الرمز انتهى، اطلب رمز جديد';
   if (/invalid.*token|otp/i.test(m)) return 'رمز التأكيد غلط، راجعه';
+  if (/permission denied|row-level security|rls/i.test(m))
+    return 'الصلاحية دي لسه بتتظبط من الإدارة، جرّب تاني بعد شوية 🙏';
+  if (/jwt.*expired|invalid jwt|refresh token/i.test(m))
+    return 'جلستك انتهت، سجل دخول من جديد';
+  if (/failed to fetch|networkerror|load failed/i.test(m))
+    return 'النت ضعيف أو انقطع، شيّك على اتصالك وحاول تاني';
+  if (/rate limit|too many/i.test(m)) return 'محاولات كتير ورا بعض، استنى دقيقة وحاول تاني';
+  if (/^[\x00-\x7F]+$/.test(m)) return 'حصلت مشكلة صغيرة، حاول تاني 🙏';
   return m;
 }
 const sbRpc = (name, args = {}) => sbFetch('/rest/v1/rpc/' + name, { method: 'POST', body: args });
@@ -255,5 +263,7 @@ async function supabaseApi(path, opts = {}) {
     return sbRpc('admin_add_competition', { p_title: b.title });
   if (p === '/api/admin/remind')
     return sbRpc('admin_remind', { p_title: b.title, p_body: b.body });
+  if (p === '/api/admin/send-message')
+    return sbRpc('admin_send_message', { p_user: b.userId, p_body: String(b.body || '').trim() });
   throw new Error('طلب غير معروف');
 }
