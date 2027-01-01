@@ -186,7 +186,7 @@ function unlockedStages(u) {
   if (!u.package_code) return 0;
   if (u.package_until && new Date(u.package_until) < new Date()) return 0;
   const p = PACKAGES[u.package_code];
-  return p ? (p.stages ?? STAGES_PER_SUBJECT) : 0;
+  return p ? (p.stages ?? 99) : 0;
 }
 function activatePackage(u, code) {
   const p = PACKAGES[code]; if (!p) return false;
@@ -201,15 +201,42 @@ function issueCodes(u) {
 }
 function assistantReply(text, user) {
   const t = String(text).toLowerCase();
-  if (/(سلام|اهلا|أهلا|هاي|صباح|مساء)/.test(t)) return `أهلًا يا ${user.name.split(' ')[0]} 👋 أنا مساعد فهمها سهلة. اسألني عن الباقات أو الشحن أو موادك، ولو عندك مشكلة في حسابك كلّم خدمة العملاء من نفس التطبيق.`;
-  if (/(باق|اشتراك|سعر|كام)/.test(t)) return 'الباقات على كل مواد صفك: العادية 30 جنيه تفتح أول مرحلتين، المميزة 55 جنيه تفتح 5 مراحل، والجامدة أوي 155 جنيه للترم (300 للترمين) وتفتح كل المراحل.';
-  if (/(شحن|تحويل|محفظ|ادفع|دفع)/.test(t)) return `للشحن: حوّل من أي محفظة على الرقم ${DB.settings.paymentWalletNumber}، وبعدين من قسم الباقات اختار باقتك واكتب رقم المحفظة اللي حوّلت منه وارفع سكرين شوت التحويل. الإدارة تراجع وتفعّل، وهيوصلك إشعار بالنتيجة. ملحوظة: دي نسخة تجريبية على جهازك، فطلب الشحن هنا للتجربة بس.`;
-  if (/(ماد|مواد|منهج|محاضر)/.test(t)) return `موادك المختارة في ${gradeName(user.grade)}: ${subjectsFor(user.grade, user.track, user.specialization, user.chosen_subjects || user.chosenSubjects).join('، ')}. كل مادة فيها ${STAGES_PER_SUBJECT} مراحل، وتقدر تعدّل موادك المختارة من حسابك من غير ما سعر الباقة يقل.`;
-  if (/(صندوق|دعو|صحاب|اصحاب|أصحاب)/.test(t)) return `الصندوق السحري: ادعُ 5 من صحابك بكودك (${user.invite_code})، ولما يسجلوا ويكملوا أول محاضرة افتح الصندوق: 60% باقة عادية و40% مميزة، والتفعيل بعد مراجعة الإدارة.`;
-  if (/(نقط|نقاط|كنز)/.test(t)) return 'نقاطك بتجيلك من المحاضرات: كل محاضرة تخلصها لأول مرة تكسب نقاط عشوائية من 5 لـ50 نقطة (5 نقاط باحتمال 50%، و50 نقطة باحتمال 3%). أما الصندوق السحري فهو اللي بيجيب الباقات: ادعُ 5 صحابك واكسب باقة عادية 60% أو مميزة 40%.';
-  if (/(ذاكر|مقفول|اشترك)/.test(t)) return 'قسم «ذاكر 📚» فيه موادك المختارة ومحاضراتها، وبيفتح لما تشترك في باقة. العادية 30 جنيه تفتح مرحلتين، المميزة 55 تفتح 5، والجامدة أوي 155 تفتح الكل.';
-  if (/(امتحان|مسابق)/.test(t)) return 'الامتحان الشهري في قسم «امتحن»: دورة كل 28 يوم، ولكل مادة مختارة 4 نماذج وكل نموذج 15 سؤال، ومحاولة واحدة بس لكل نموذج. الشرط تخلص مهام الشهر: محاضرة على الأقل في كل مادة مختارة و4 محاضرات إجمالًا. والامتحان بيقفل أول يوم في الدورة الجديدة.';
-  return 'فهمتك. أنا لسه بتعلم أرد على أسئلة المنهج بالتفصيل، لكن أقدر أساعدك دلوقتي في الباقات والشحن والمواد والصندوق السحري. ولو دي مشكلة في حسابك، ابعت لخدمة العملاء وهترد عليك الإدارة هنا.';
+  const first = (user.name || 'بطل').split(' ')[0];
+  if (/(سلام|اهلا|أهلا|هاي|صباح|مساء)/.test(t)) return `أهلًا يا ${first} 👋 أنا مساعد فهمها سهلة، وبجاوب من المنهج بس 📚 اسألني عن أي درس في موادك، أو عن الباقات والشحن.`;
+  if (/(باق|اشتراك|سعر|كام)/.test(t)) return 'الباقات على كل مواد صفك: العادية 30 جنيه تفتح أول محاضرتين، المميزة 55 جنيه تفتح 5 محاضرات، والجامدة أوي 155 جنيه للترم (300 للترمين) وتفتح الكل. وقصة روائع الأدب والتعبير مجانًا للجميع 🎁';
+  if (/(شحن|تحويل|محفظ|ادفع|دفع)/.test(t)) return `للشحن: حوّل من أي محفظة على الرقم ${DB.settings.paymentWalletNumber}، وبعدين من قسم الباقات اختار باقتك واكتب رقم المحفظة اللي حوّلت منه وارفع سكرين شوت التحويل. الإدارة تراجع وتفعّل، وهيوصلك إشعار بالنتيجة.`;
+  if (/(صندوق|دعو|صحاب|اصحاب|أصحاب)/.test(t)) return `الصندوق السحري: ادعُ 5 من صحابك بكودك (${user.invite_code || ''})، ولما يسجلوا ويكملوا أول محاضرة افتح الصندوق: 60% باقة عادية و40% مميزة، والتفعيل بعد مراجعة الإدارة.`;
+  if (/(نقط|نقاط|كنز)/.test(t)) return 'نقاطك بتجيلك من المحاضرات: كل محاضرة تخلصها لأول مرة تكسب نقاط عشوائية من 5 لـ50 نقطة. والصندوق السحري هو اللي بيجيب الباقات.';
+  if (/(ذاكر|مقفول)/.test(t)) return 'قسم «ذاكر 📚» فيه موادك المختارة ومحاضراتها، وبيفتح لما تشترك في باقة. بس قصة روائع الأدب والتعبير مجانًا للجميع من غير باقة 🎁';
+  if (/(امتحان شهري|مسابق|نماذج)/.test(t)) return 'الامتحان الشهري في قسم «امتحن»: دورة كل 28 يوم، ولكل مادة مختارة 4 نماذج وكل نموذج 15 سؤال، ومحاولة واحدة بس لكل نموذج، بشرط تخلص مهام الشهر.';
+  // ===== بحث في محتوى المنهج المنتج لصف الطالب فقط =====
+  const norm = x => String(x||'').toLowerCase().replace(/[ً-ٰٟ]/g,'').replace(/[إأآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/[^\u0600-\u06FFa-z0-9 ]/g,' ');
+  const stop = new Set('ايه اي ما هو هي في من على عن ان إن أنا عاوز عايز اشرح شرح يعني ليه ازاي كيف متى اين هل الدرس درس سؤال'.split(' '));
+  const words = [...new Set(norm(t).split(/\s+/).filter(w => w.length > 2 && !stop.has(w)))];
+  const lessons = ((typeof window !== 'undefined' && window.FAHMHA_CONTENT?.lessons) || [])
+    .filter(l => l.grade === user.grade);
+  let best = null;
+  for (const l of lessons) {
+    const chunks = [
+      ...l.sections.map(sec => ({ head: sec.h, text: sec.body + ' ' + (sec.example||'') })),
+      { head: 'أهم الأفكار', text: l.keyIdeas.join(' ') },
+      { head: 'المذكرة', text: l.summary },
+      ...l.questions.map(q => ({ head: 'سؤال تدريبي', text: q.q + ' ' + q.opts[q.correct] + ' ' + (q.why||'') })),
+    ];
+    for (const c of chunks) {
+      const hay = norm(l.title + ' ' + c.head + ' ' + c.text);
+      let score = 0;
+      for (const w of words) { if (hay.includes(w)) score += w.length > 4 ? 2 : 1; if (norm(l.title).includes(w)) score += 3; }
+      if (!best || score > best.score) best = { score, lesson: l, chunk: c };
+    }
+  }
+  if (best && best.score >= 3) {
+    const l = best.lesson;
+    const sentences = String(best.chunk.text).split(/(?<=[.!؟])\s+/).filter(Boolean).slice(0, 3).join(' ');
+    return `من منهجك 📚 — ${l.subject} · ${l.title}\n\n${sentences}\n\n💡 أهم فكرة: ${l.keyIdeas[0]}\n\nعاوز تتأكد إنك فهمت؟ ادخل المحاضرة من «ذاكر» وحل أسئلتها (${l.questions.length} سؤال بمستويات سهل ومتوسط وصعب) 🎮`;
+  }
+  const topics = lessons.length ? lessons.map(l => '• ' + l.title).join('\n') : '• المحاضرات بتتبني درس درس وهتظهر هنا';
+  return `أنا مساعد فهمها سهلة، وبجاوب من المنهج بس 📚 السؤال ده بره المنهج أو لسه ما اتبنتش محاضرته.\n\nأقدر أساعدك دلوقتي في:\n${topics}\n• الباقات والشحن والصندوق السحري والنقاط\n\nاسألني عن أي درس من دول وأنا أشرحهولك من محاضرته.`;
 }
 // IndexedDB لصور السكرين شوت (أكبر من حد localStorage)
 function idb() {
@@ -391,8 +418,8 @@ async function localApi(path, opts = {}) {
     const u = requireUser(), subject = String(b.subject || ''), stage = Number(b.stage);
     if (!subjectsFor(u.grade, u.track, u.specialization, u.chosen_subjects).includes(subject)) throw new Error('المادة دي مش من موادك المختارة');
     if (!Number.isInteger(stage) || stage < 1 || stage > STAGES_PER_SUBJECT) throw new Error('مرحلة غير صحيحة');
-    if (!unlockedStages(u)) throw new Error('قسم ذاكر مقفول — اشترك في باقة عشان تفتح المحاضرات');
-    if (stage > unlockedStages(u)) throw new Error('المرحلة دي مقفولة، باقتك الحالية ما بتفتحهاش — رقّي الباقة');
+    if (stage < 21 && !unlockedStages(u)) throw new Error('قسم ذاكر مقفول — اشترك في باقة عشان تفتح المحاضرات');
+    if (stage < 21 && stage > unlockedStages(u)) throw new Error('المرحلة دي مقفولة، باقتك الحالية ما بتفتحهاش — رقّي الباقة');
     const before = DB.progress.filter(pr => pr.user_id === u.id).length;
     let pointsEarned = 0;
     if (!DB.progress.some(pr => pr.user_id === u.id && pr.subject === subject && pr.stage === stage)) {
@@ -747,6 +774,25 @@ const SUBJECT_META = {
   'إدارة الأعمال': ['💼', '#fff3e0'], 'المحاسبة': ['🧾', '#e8f5e9'], 'علم النفس': ['🧠', '#fce4ec'],
 };
 const subjectMeta = s => SUBJECT_META[s] || ['📖', '#e3f2fd'];
+// ===== نظام المحتوى الحقيقي (content.js) =====
+const contentLessons = () => (window.FAHMHA_CONTENT && window.FAHMHA_CONTENT.lessons) || [];
+const lessonFor = (subject, stage) => contentLessons().find(l => l.grade === me.user.grade && l.subject === subject && l.index === stage) || null;
+const lessonsForSubject = subject => contentLessons().filter(l => l.grade === me.user.grade && l.subject === subject).sort((a,b)=>a.index-b.index);
+const upcomingFor = subject => ((window.FAHMHA_CONTENT && window.FAHMHA_CONTENT.upcoming) || []).filter(u => u.grade === me.user.grade && u.subject === subject);
+const paras = t => String(t||'').split(/\n+/).filter(Boolean).map(x=>`<p>${esc(x)}</p>`).join('');
+function videoHtml(lesson, subj, stage) {
+  const url = (lesson && lesson.video_url) || '';
+  const yt = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([\w-]{6,})/);
+  if (yt) return `<section class="video-box anim"><iframe class="lesson-video" src="https://www.youtube.com/embed/${yt[1]}" allowfullscreen loading="lazy" title="فيديو الشرح"></iframe>
+    <div class="video-meta"><small>${esc(lesson.unit)} · ${esc(subj)}</small><h2>${esc(lesson.title)}</h2><small>🎬 فيديو الشرح + مذكرة + أسئلة وواجب + امتحان محاضرة</small></div></section>`;
+  if (/\.mp4($|\?)/.test(url)) return `<section class="video-box anim"><video class="lesson-video" controls src="${esc(url)}"></video>
+    <div class="video-meta"><small>${esc(lesson.unit)} · ${esc(subj)}</small><h2>${esc(lesson.title)}</h2></div></section>`;
+  return `<section class="video-box anim">
+    <button class="video-play" onclick="toast('فيديو شرح المحاضرة بيترفع دلوقتي 🎬 الشرح المكتوب والمذكرة تحت لحد ما يظهر هنا')" aria-label="تشغيل فيديو الشرح">▶</button>
+    <div class="video-meta"><small>${lesson ? esc(lesson.unit) : esc(subj)+' · المرحلة '+stage}</small>
+      <h2>${lesson ? esc(lesson.title) : 'محاضرة '+stage+' — '+esc(subj)}</h2>
+      <small>🎬 فيديو الشرح + مذكرة + أسئلة وواجب + امتحان محاضرة</small></div></section>`;
+}
 function logoHtml() {
   return `<div class="logo"><span class="logo-badge">📖💡</span><span><b>فهمها سهلة</b><small>شرح بسيط وامتحان يطمنك</small></span></div>`;
 }
@@ -1026,7 +1072,10 @@ function zakerHtml() {
         <div class="progressbar slim"><i style="width:${done / catalog.stagesPerSubject * 100}%"></i></div>
         ${hasPackage
           ? `<button class="btn" onclick="openSubject(${jsq(s)})">ابدأ الآن ←</button>`
-          : `<button class="btn ghost" onclick="go('packages')">🔒 افتح بباقة</button>`}</article>`;
+          : s === 'اللغة العربية' && u.grade === 2
+            ? `<button class="btn" onclick="openSubject(${jsq(s)})">قصة روائع الأدب والتعبير مجانًا 🎁</button>
+               <button class="btn ghost" onclick="go('packages')">🔒 باقي المحاضرات بباقة</button>`
+            : `<button class="btn ghost" onclick="go('packages')">🔒 افتح بباقة</button>`}</article>`;
     }).join('')}
   </section>
   <p class="small center">عاوز تغيّر موادك؟ عدّلها من <button class="linkbtn" onclick="go('profile')">حسابي وموادي المختارة</button> — سعر الباقة ثابت ومش بيقل.</p>`;
@@ -1036,19 +1085,28 @@ function subjectHtml() {
   const s = currentSubject || me.user.subjects[0];
   const [icon, bg] = subjectMeta(s);
   const doneSet = new Set(me.progress.map(p => p.subject + ':' + p.stage));
+  const lessons = lessonsForSubject(s), upcoming = upcomingFor(s);
+  const lockBtn = `<button class="btn ghost" onclick="go('packages')">🔒 افتح بباقة</button>`;
+  const row = (stage, title, sub) => { if (stage >= 21) sub = 'مجانًا للجميع 🎁 · ' + sub;
+    const open = stage <= me.unlockedStages || stage >= 21, done = doneSet.has(s + ':' + stage);
+    return `<div class="stage ${open ? '' : 'lock'}"><span class="stage-num">${done ? '✅' : stage}</span>
+      <span style="flex:1"><b>${esc(title)}</b><br><small class="small">${done ? 'منجزة — تقدر تراجعها' : open ? sub : me.unlockedStages ? 'مقفولة — رقّي باقتك تفتحها (العادية أول درسين · المميزة ٥ · الجامدة الكل)' : 'مقفولة — اشترك في باقة عشان تفتح ذاكر'}</small></span>
+      ${open || done ? `<button class="btn alt" onclick="openStage(${jsq(s)},${stage})">${done ? 'راجع' : 'ابدأ'} ▶</button>` : lockBtn}</div>`;
+  };
+  const body = lessons.length ? `
+    ${[...new Set(lessons.map(l=>l.unit))].map(unit=>`
+    <div class="section-head"><h2>${esc(unit)}</h2><span class="small">${lessons.filter(l=>l.unit===unit).length} محاضرات جاهزة</span></div>
+    <section class="card anim">${lessons.filter(l=>l.unit===unit).map(l => row(l.index, l.title, '🎬 شرح + 📄 مذكرة + 🎮 أسئلة وواجب + 📝 امتحان')).join('')}</section>`).join('')}
+    ${upcoming.length ? `<div class="section-head"><h2>باقي المنهج</h2><span class="small">بيتبني درس درس</span></div>
+    <section class="card anim">${upcoming.map(u => `<div class="stage lock"><span class="stage-num">⏳</span>
+      <span style="flex:1"><b>${esc(u.title)}</b><br><small class="small">${esc(u.unit)} · قريبًا</small></span>
+      <span class="badge warn">قريبًا</span></div>`).join('')}</section>` : ''}`
+  : `<section class="card anim">${Array.from({ length: catalog.stagesPerSubject }, (_, k) => k + 1).map(stage => row(stage, 'المرحلة ' + stage, 'شرح + أسئلة بتصحيح فوري')).join('')}</section>`;
   return `<button class="linkbtn" onclick="go('zaker')">→ رجوع لذاكر 📚</button>
-  <section class="continue-card anim"><div class="continue-text"><small>مادة</small><h2>${esc(s)}</h2>
-    <small>${catalog.stagesPerSubject} مراحل — شرح وأسئلة وامتحان في كل مرحلة</small></div>
+  <section class="continue-card anim"><div class="continue-text"><small>مادة · ${esc(gradeName(me.user.grade))}</small><h2>${esc(s)}</h2>
+    <small>${lessons.length ? 'محاضرات حقيقية بشرح ومذكرة وأسئلة بتصحيح فوري' : catalog.stagesPerSubject + ' مراحل — شرح وأسئلة وامتحان في كل مرحلة'}</small></div>
     <div class="continue-art" style="background:${bg}">${icon}</div></section>
-  <section class="card anim">
-    ${Array.from({ length: catalog.stagesPerSubject }, (_, k) => k + 1).map(stage => {
-      const open = stage <= me.unlockedStages, done = doneSet.has(s + ':' + stage);
-      return `<div class="stage ${open ? '' : 'lock'}"><span class="stage-num">${done ? '✅' : stage}</span>
-        <span style="flex:1"><b>المرحلة ${stage}</b><br><small class="small">${done ? 'منجزة — تقدر تراجعها' : open ? 'شرح + أسئلة بتصحيح فوري' : me.unlockedStages ? 'مقفولة — رقّي باقتك تفتحها' : 'مقفولة — اشترك في باقة عشان تفتح ذاكر'}</small></span>
-        ${open || done ? `<button class="btn alt" onclick="openStage(${jsq(s)},${stage})">${done ? 'راجع' : 'ابدأ'} ▶</button>`
-               : `<button class="btn ghost" onclick="go('packages')">🔒 افتح بباقة</button>`}</div>`;
-    }).join('')}
-  </section>`;
+  ${body}`;
 }
 const QUESTION_BANK = {
   "الرياضيات": [
@@ -1374,7 +1432,7 @@ function pickQuestions(subject, seedStr, count) {
 }
 function openStage(s, stage) {
   const done = me.progress.some(x => x.subject === s && x.stage === stage);
-  if (!done && stage > me.unlockedStages) {
+  if (!done && stage > me.unlockedStages && stage < 21) {
     toast(me.unlockedStages ? 'المرحلة دي مقفولة على باقتك — رقّي الباقة 🔒' : 'ذاكر مقفول — اشترك في باقة عشان تفتح المحاضرات 🔒');
     return go(me.unlockedStages ? 'zaker' : 'packages');
   }
@@ -1456,6 +1514,7 @@ function answerQuiz(oi) {
   if (fb) fb.innerHTML = `<div class="quiz-feedback ${correct ? 'ok' : 'bad'}">
     ${correct ? `✅ إجابة صح! ${st.streak >= 2 ? '🔥 سلسلة حماس ' + st.streak : ''}` :
       `❌ غلط — الصح: ${esc(item.opts[item.correct])} ${st.hearts > 0 ? '· فاضلك ' + st.hearts + ' ❤️' : ''}`}
+    ${item.why ? `<div class="quiz-why">💡 ${esc(item.why)}</div>` : ''}
     </div>
     <button class="btn big" style="width:100%" onclick="nextQuiz()">${st.hearts <= 0 ? 'شوف النتيجة' : last ? 'خلّص وشوف النتيجة 🏁' : 'السؤال اللي بعده ▶'}</button>`;
   const top = document.querySelector('.quiz-top');
@@ -1489,7 +1548,7 @@ function finishQuiz(timedOut) {
     <p>${stars} · نقاط الأسئلة ⭐ ${st.points} · أطول سلسلة حماس 🔥 ${st.bestStreak}</p>
     ${st.mode === 'exam' ? `<div style="text-align:right">${st.qs.map((item, i) =>
       `<p class="small">${st.answers[i] === item.correct ? '✅' : '❌'} ${i + 1}. ${esc(item.q)}<br>
-       الصح: <b>${esc(item.opts[item.correct])}</b></p>`).join('')}</div>` : ''}
+       الصح: <b>${esc(item.opts[item.correct])}</b>${item.why ? '<br>💡 ' + esc(item.why) : ''}</p>`).join('')}</div>` : ''}
     <div id="quizAfter"></div>
     ${failed ? `<button class="btn big" style="width:100%" onclick="retryQuiz()">حاول تاني بقلوب جديدة ❤️</button>` : ''}
   </section>`;
@@ -1516,17 +1575,13 @@ function stageHtml() {
     ['✏️', 'أمثلة محلولة', 'تطبيق خطوة بخطوة', done ? 'done' : 'todo', "document.getElementById('partExamples').scrollIntoView({behavior:'smooth'})"],
     ['📄', 'المذكرة', 'ملخص الدرس للتحميل والمراجعة', done ? 'done' : 'todo', "downloadNotes()"],
     ['🎮', 'أسئلة وواجب', 'تدريب بأسلوب لعبة: قلوب وحماس ونقاط', done || practiced ? 'done' : 'todo', "startStagePractice()"],
-    ['📝', 'امتحان المحاضرة', examUnlocked ? '٥ أسئلة — عدّي ٦٠٪ وكمّل المرحلة' : 'مقفول لحد ما تحل الأسئلة والواجب', done ? 'done' : examUnlocked ? 'current' : 'locked', "startStageExam()"],
+    ['📝', 'امتحان المحاضرة', examUnlocked ? 'امتحان ١٠ أسئلة — عدّي ٦٠٪ وكمّل المرحلة' : 'مقفول لحد ما تحل الأسئلة والواجب', done ? 'done' : examUnlocked ? 'current' : 'locked', "startStageExam()"],
   ];
   const stateLabel = { done: '✅ منجز', current: '▶ جارٍ الآن', todo: 'التالي', locked: '🔒 مقفول' };
+  const lesson = lessonFor(subj, stage);
   const solved = questionsFor(subj)[stage % questionsFor(subj).length];
-  return `<button class="linkbtn" onclick="openSubject(${jsq(subj)})">→ رجوع لمراحل ${esc(subj)}</button>
-  <section class="video-box anim">
-    <button class="video-play" onclick="toast('فيديو شرح المحاضرة بيتبني دلوقتي 🎬 الشرح المكتوب والمذكرة تحت لحد ما يجهز')" aria-label="تشغيل فيديو الشرح">▶</button>
-    <div class="video-meta"><small>${esc(subj)} · المرحلة ${stage}</small>
-      <h2>محاضرة ${stage} — ${esc(subj)}</h2>
-      <small>🎬 فيديو الشرح + مذكرة + أسئلة وواجب + امتحان محاضرة</small></div>
-  </section>
+  return `<button class="linkbtn" onclick="openSubject(${jsq(subj)})">→ رجوع لمحاضرات ${esc(subj)}</button>
+  ${videoHtml(lesson, subj, stage)}
   <section class="points-treasure anim">
     <div style="flex:1"><h3>⭐ نقاطك: ${me.user.points} · تقدمك في المحاضرة ${pct}٪</h3>
       <div class="progressbar slim gold"><i style="width:${pct}%"></i></div>
@@ -1550,24 +1605,53 @@ function stageHtml() {
   </section>
   <div id="quizArea"></div>
   <div id="stageComplete"></div>
+  ${lesson ? `
+  <section class="card anim lesson-body" id="partIntro"><h3 style="margin-top:0">🎯 هنتعلم إيه؟</h3>
+    ${paras(lesson.intro)}
+    <ul class="lesson-list">${(lesson.goals||[]).map(g=>`<li>✅ ${esc(g)}</li>`).join('')}</ul></section>
+  <section class="card anim lesson-body" id="partExplain"><h3 style="margin-top:0">📖 الشرح بالتفصيل</h3>
+    ${(lesson.sections||[]).map(sec=>`<h4 class="lesson-h">${esc(sec.h)}</h4>${paras(sec.body)}${sec.example?`<div class="lesson-example">✏️ <b>مثال محلول:</b>${paras(sec.example)}</div>`:''}`).join('')}
+    <h4 class="lesson-h">⭐ أهم الأفكار</h4>
+    <ul class="lesson-list">${(lesson.keyIdeas||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
+    <h4 class="lesson-h">⚠️ أخطاء شائعة</h4>
+    <ul class="lesson-list">${(lesson.commonMistakes||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
+    <div class="row"><button class="btn alt" onclick="downloadNotes()">📄 نزّل المذكرة</button>
+    <button class="btn alt" onclick="startStagePractice()">🎮 الأسئلة والواجب (${(lesson.questions||[]).length} سؤال)</button></div>
+  </section>
+  <section class="card anim lesson-body" id="partExamples"><h3 style="margin-top:0">📄 المذكرة الملخصة</h3>
+    <pre class="lesson-summary">${esc(lesson.summary||'')}</pre>
+    <button class="btn" onclick="downloadNotes()">📥 تحميل المذكرة</button></section>`
+  : `
   <section class="card anim" id="partIntro"><h3 style="margin-top:0">🎯 المقدمة</h3>
     <p>في محاضرة ${stage} من ${esc(subj)} هنبني على اللي فات خطوة خطوة: شرح بسيط، أمثلة محلولة، وبعدين تدريب وامتحان محاضرة يطمنك إنك فهمت.</p></section>
   <section class="card anim" id="partExplain"><h3 style="margin-top:0">📖 الشرح</h3>
     <p>شرح المحاضرة ${stage} من ${esc(subj)} بيتبني دلوقتي درس درس بأسلوبنا، وفيديو الشرح هيظهر فوق أول ما يجهز. لحد ما يجهز، راجع أساسيات المادة من الأمثلة والأسئلة تحت.</p></section>
   <section class="card anim" id="partExamples"><h3 style="margin-top:0">✏️ مثال محلول</h3>
     <p><b>${esc(solved[0])}</b></p>
-    <p>الإجابة: <b>${esc(solved[1][solved[2]])}</b> — فكّر في المطلوب الأول، واستبعد الاختيارات البعيدة، وبعدين اختار الأقرب للصواب.</p></section>`;
+    <p>الإجابة: <b>${esc(solved[1][solved[2]])}</b> — فكّر في المطلوب الأول، واستبعد الاختيارات البعيدة، وبعدين اختار الأقرب للصواب.</p></section>`}`;
 }
 function downloadNotes() {
   const subj = currentSubject, stage = currentStage;
-  const qs = questionsFor(subj).slice(0, 5);
-  const text = `فهمها سهلة — مذكرة ${subj} — المحاضرة ${stage}\nشرح بسيط وامتحان يطمنك\n\n` +
-    `أهداف المحاضرة:\n- فهم أساسيات المحاضرة ${stage} من ${subj}\n- التدريب بأسئلة بمستويات سهل ومتوسط وصعب\n- اجتياز امتحان المحاضرة بنسبة ٦٠٪ على الأقل\n\n` +
-    `أسئلة تثبيت:\n` + qs.map((x, i) => `${i + 1}. ${x[0]}\n   الإجابة: ${x[1][x[2]]}`).join('\n') +
-    `\n\nالمذكرة الكاملة بالشرح التفصيلي بتتبني درس درس وهتتحدث هنا.`;
+  const lesson = lessonFor(subj, stage);
+  let text, name;
+  if (lesson) {
+    text = `فهمها سهلة — مذكرة ${subj} — ${gradeName(me.user.grade)}\n${lesson.unit}\n${lesson.title}\nشرح بسيط وامتحان يطمنك\n\nأهداف الدرس:\n` +
+      (lesson.goals||[]).map(g=>'- '+g).join('\n') + `\n\nالملخص:\n${lesson.summary||''}\n\nأهم الأفكار:\n` +
+      (lesson.keyIdeas||[]).map(x=>'- '+x).join('\n') + `\n\nأخطاء شائعة:\n` +
+      (lesson.commonMistakes||[]).map(x=>'- '+x).join('\n') +
+      `\n\nأسئلة تثبيت (بالإجابات والشرح):\n` +
+      (lesson.questions||[]).map((q,i)=>`${i+1}. [${q.level}] ${q.q}\n   الإجابة: ${q.opts[q.correct]}\n   ليه؟ ${q.why||''}`).join('\n\n');
+    name = `مذكرة-${lesson.title}.txt`;
+  } else {
+    const qs = questionsFor(subj).slice(0, 5);
+    text = `فهمها سهلة — مذكرة ${subj} — المحاضرة ${stage}\nشرح بسيط وامتحان يطمنك\n\nأسئلة تثبيت:\n` +
+      qs.map((x, i) => `${i + 1}. ${x[0]}\n   الإجابة: ${x[1][x[2]]}`).join('\n') +
+      `\n\nالمذكرة الكاملة بالشرح التفصيلي بتتبني درس درس وهتتحدث هنا.`;
+    name = `مذكرة-${subj}-محاضرة-${stage}.txt`;
+  }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-  a.download = `مذكرة-${subj}-محاضرة-${stage}.txt`;
+  a.href = URL.createObjectURL(new Blob(['\ufeff'+text], { type: 'text/plain;charset=utf-8' }));
+  a.download = name;
   a.click();
   URL.revokeObjectURL(a.href);
   toast('نزلت المذكرة 📄');
@@ -1576,7 +1660,7 @@ function startStagePractice() {
   const subj = currentSubject, stage = currentStage;
   startGamifiedQuiz({
     containerId: 'quizArea', title: 'أسئلة وواجب المحاضرة', mode: 'practice',
-    qs: pickQuestions(subj, subj + '|' + stage + '|practice', 5),
+    qs: (lessonFor(subj, stage)?.questions || pickQuestions(subj, subj + '|' + stage + '|practice', 5)).map(q => ({ subject: subj, ...q })),
     onFinish: ({ failed }) => {
       if (failed) return;
       stagePracticeDone.add(subj + ':' + stage);
@@ -1594,8 +1678,8 @@ function startStageExam() {
   if (!done && !stagePracticeDone.has(subj + ':' + stage))
     return toast('حل الأسئلة والواجب الأول عشان يفتح امتحان المحاضرة 🔒');
   startGamifiedQuiz({
-    containerId: 'quizArea', title: 'امتحان المحاضرة', mode: 'practice', timeLimitSec: 5 * 60,
-    qs: pickQuestions(subj, subj + '|' + stage + '|exam', 5),
+    containerId: 'quizArea', title: 'امتحان المحاضرة', mode: 'practice', timeLimitSec: (lessonFor(subj, stage) ? 10 : 5) * 60,
+    qs: (lessonFor(subj, stage)?.exam || pickQuestions(subj, subj + '|' + stage + '|exam', 5)).map(q => ({ subject: subj, ...q })),
     onFinish: ({ score, total, failed }) => {
       const pass = !failed && score >= Math.ceil(total * 0.6);
       const after = document.getElementById('quizAfter');
