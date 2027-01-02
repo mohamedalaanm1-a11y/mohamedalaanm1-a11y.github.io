@@ -5,11 +5,12 @@
    لن يصل لإدارة على جهاز آخر. النسخة الحقيقية في المستودع الخاص. */
 const ADMIN_EMAIL = 'mohamedalaanm1@gmail.com';
 const PACKAGES = {
-  normal:  { code: 'normal',  name: 'العادية',     price: 30,  stages: 2,    terms: 1 },
-  premium: { code: 'premium', name: 'المميزة',    price: 55,  stages: 5,    terms: 1 },
-  gamda1:  { code: 'gamda1',  name: 'الجامدة أوي (ترم)',   price: 155, stages: null, terms: 1 },
-  gamda2:  { code: 'gamda2',  name: 'الجامدة أوي (ترمين)', price: 300, stages: null, terms: 2 },
+  assistant: { code: 'assistant', name: 'باقة تفعيل المساعد', price: 25, stages: 99, days: 30 },
 };
+const levelName = g => ['','مبتدئ','متوسط','محترف'][g] || 'مبتدئ';
+function hasAssistantPkg(u) {
+  return !!(u && u.packageCode === 'assistant' && u.packageUntil && new Date(u.packageUntil) > new Date());
+}
 const TRACKS_BY_GRADE = {
   2: { medicine: 'الطب وعلوم الحياة', engineering: 'الهندسة وعلوم الحاسب', business: 'الأعمال', arts: 'الآداب والفنون' },
   3: { science: 'علمي علوم', math: 'علمي رياضيات', arts: 'أدبي' },
@@ -88,10 +89,7 @@ function rollLecturePoints(rand = Math.random()) {
 }
 // جوائز الامتحان الشامل: 111 رابح
 function examPrizeForRank(rank) {
-  if (rank === 1) return 'gamda1';
-  if (rank >= 2 && rank <= 11) return 'premium';
-  if (rank >= 12 && rank <= 111) return 'normal';
-  return null;
+  return rank >= 1 && rank <= 111 ? 'assistant' : null;
 }
 const SPECIALIZATIONS = {
   medicine: ['الفيزياء','الرياضيات'],
@@ -190,8 +188,10 @@ function unlockedStages(u) {
 }
 function activatePackage(u, code) {
   const p = PACKAGES[code]; if (!p) return false;
+  const base = (u.package_code === code && u.package_until && new Date(u.package_until) > new Date())
+    ? new Date(u.package_until).getTime() : Date.now();
   u.package_code = code;
-  u.package_until = new Date(Date.now() + p.terms * 180 * 864e5).toISOString();
+  u.package_until = new Date(base + (p.days || 30) * 864e5).toISOString();
   return true;
 }
 function issueCodes(u) {
@@ -202,41 +202,13 @@ function issueCodes(u) {
 function assistantReply(text, user) {
   const t = String(text).toLowerCase();
   const first = (user.name || 'بطل').split(' ')[0];
-  if (/(سلام|اهلا|أهلا|هاي|صباح|مساء)/.test(t)) return `أهلًا يا ${first} 👋 أنا مساعد فهمها سهلة، وبجاوب من المنهج بس 📚 اسألني عن أي درس في موادك، أو عن الباقات والشحن.`;
-  if (/(باق|اشتراك|سعر|كام)/.test(t)) return 'الباقات على كل مواد صفك: العادية 30 جنيه تفتح أول محاضرتين، المميزة 55 جنيه تفتح 5 محاضرات، والجامدة أوي 155 جنيه للترم (300 للترمين) وتفتح الكل. وقصة روائع الأدب والتعبير مجانًا للجميع 🎁';
-  if (/(شحن|تحويل|محفظ|ادفع|دفع)/.test(t)) return `للشحن: حوّل من أي محفظة على الرقم ${DB.settings.paymentWalletNumber}، وبعدين من قسم الباقات اختار باقتك واكتب رقم المحفظة اللي حوّلت منه وارفع سكرين شوت التحويل. الإدارة تراجع وتفعّل، وهيوصلك إشعار بالنتيجة.`;
-  if (/(صندوق|دعو|صحاب|اصحاب|أصحاب)/.test(t)) return `الصندوق السحري: ادعُ 5 من صحابك بكودك (${user.invite_code || ''})، ولما يسجلوا ويكملوا أول محاضرة افتح الصندوق: 60% باقة عادية و40% مميزة، والتفعيل بعد مراجعة الإدارة.`;
-  if (/(نقط|نقاط|كنز)/.test(t)) return 'نقاطك بتجيلك من المحاضرات: كل محاضرة تخلصها لأول مرة تكسب نقاط عشوائية من 5 لـ50 نقطة. والصندوق السحري هو اللي بيجيب الباقات.';
-  if (/(ذاكر|مقفول)/.test(t)) return 'قسم «ذاكر 📚» فيه موادك المختارة ومحاضراتها، وبيفتح لما تشترك في باقة. بس قصة روائع الأدب والتعبير مجانًا للجميع من غير باقة 🎁';
-  if (/(امتحان شهري|مسابق|نماذج)/.test(t)) return 'الامتحان الشهري في قسم «امتحن»: دورة كل 28 يوم، ولكل مادة مختارة 4 نماذج وكل نموذج 15 سؤال، ومحاولة واحدة بس لكل نموذج، بشرط تخلص مهام الشهر.';
-  // ===== بحث في محتوى المنهج المنتج لصف الطالب فقط =====
-  const norm = x => String(x||'').toLowerCase().replace(/[ً-ٰٟ]/g,'').replace(/[إأآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/[^\u0600-\u06FFa-z0-9 ]/g,' ');
-  const stop = new Set('ايه اي ما هو هي في من على عن ان إن أنا عاوز عايز اشرح شرح يعني ليه ازاي كيف متى اين هل الدرس درس سؤال'.split(' '));
-  const words = [...new Set(norm(t).split(/\s+/).filter(w => w.length > 2 && !stop.has(w)))];
-  const lessons = ((typeof window !== 'undefined' && window.FAHMHA_CONTENT?.lessons) || [])
-    .filter(l => l.grade === user.grade);
-  let best = null;
-  for (const l of lessons) {
-    const chunks = [
-      ...l.sections.map(sec => ({ head: sec.h, text: sec.body + ' ' + (sec.example||'') })),
-      { head: 'أهم الأفكار', text: l.keyIdeas.join(' ') },
-      { head: 'المذكرة', text: l.summary },
-      ...l.questions.map(q => ({ head: 'سؤال تدريبي', text: q.q + ' ' + q.opts[q.correct] + ' ' + (q.why||'') })),
-    ];
-    for (const c of chunks) {
-      const hay = norm(l.title + ' ' + c.head + ' ' + c.text);
-      let score = 0;
-      for (const w of words) { if (hay.includes(w)) score += w.length > 4 ? 2 : 1; if (norm(l.title).includes(w)) score += 3; }
-      if (!best || score > best.score) best = { score, lesson: l, chunk: c };
-    }
-  }
-  if (best && best.score >= 3) {
-    const l = best.lesson;
-    const sentences = String(best.chunk.text).split(/(?<=[.!؟])\s+/).filter(Boolean).slice(0, 3).join(' ');
-    return `من منهجك 📚 — ${l.subject} · ${l.title}\n\n${sentences}\n\n💡 أهم فكرة: ${l.keyIdeas[0]}\n\nعاوز تتأكد إنك فهمت؟ ادخل المحاضرة من «ذاكر» وحل أسئلتها (${l.questions.length} سؤال بمستويات سهل ومتوسط وصعب) 🎮`;
-  }
-  const topics = lessons.length ? lessons.map(l => '• ' + l.title).join('\n') : '• المحاضرات بتتبني درس درس وهتظهر هنا';
-  return `أنا مساعد فهمها سهلة، وبجاوب من المنهج بس 📚 السؤال ده بره المنهج أو لسه ما اتبنتش محاضرته.\n\nأقدر أساعدك دلوقتي في:\n${topics}\n• الباقات والشحن والصندوق السحري والنقاط\n\nاسألني عن أي درس من دول وأنا أشرحهولك من محاضرته.`;
+  if (/(سلام|اهلا|أهلا|هاي|صباح|مساء)/.test(t)) return `أهلًا يا ${first} 👋 أنا مساعد المونتاج في فهمها سهلة 🎬 ارفعلي فيديو وقولي اعمل كذا وكذا وأنا أنفذ.`;
+  if (/(باق|اشتراك|سعر|كام)/.test(t)) return 'عندنا باقة واحدة بس: باقة تفعيل المساعد 25 جنيه في الشهر، بتفعّل مساعد المونتاج الذكي. المحرر اليدوي وتعليم المونتاج مجانًا للجميع 🎬';
+  if (/(شحن|تحويل|محفظ|ادفع|دفع)/.test(t)) return `للشحن: حوّل 25 جنيه من أي محفظة على الرقم ${DB.settings.paymentWalletNumber}، وبعدين من قسم الباقة اكتب رقم المحفظة اللي حوّلت منه وارفع سكرين شوت التحويل. الإدارة تراجع وتفعّل شهر، وهيوصلك إشعار.`;
+  if (/(صندوق|دعو|صحاب|اصحاب|أصحاب)/.test(t)) return `الصندوق السحري: ادعُ 5 من صحابك بكودك (${user.invite_code || ''})، ولما يسجلوا ويكملوا أول محاضرة مونتاج افتح الصندوق واكسب باقة تفعيل المساعد شهر مجانًا 🎁`;
+  if (/(نقط|نقاط)/.test(t)) return 'نقاطك بتجيلك من محاضرات تعليم المونتاج: كل محاضرة تخلصها لأول مرة تكسب نقاط عشوائية من 5 لـ50 نقطة ⭐';
+  if (/(مونتاج|قص|فلتر|فيديو)/.test(t)) return 'ارفع الفيديو هنا في مساعد المونتاج وقولي بصيغة واضحة: «قص من ثانية 5 ل20، حط نص \"أهلًا\" فوق، فلتر سينمائي، حوّله 9:16» وأنا أجهزلك النتيجة للتحميل 🎬 (محتاج باقة تفعيل المساعد).';
+  return 'أنا مساعد مونتاج 🎬 أقدر أقص وأسرّع وأحط نص وفلاتر وأغيّر الأبعاد. ارفع فيديو وقولي عاوز إيه، أو اسألني عن الباقة والشحن وتعليم المونتاج.';
 }
 // IndexedDB لصور السكرين شوت (أكبر من حد localStorage)
 function idb() {
@@ -343,8 +315,8 @@ async function localApi(path, opts = {}) {
   if (p === '/api/auth/register' && method === 'POST') {
     const name = String(b.name || '').trim(), email = String(b.email || '').trim().toLowerCase();
     const phone = normalizePhone(b.phone), password = String(b.password || '');
-    const grade = Number(b.grade), track = grade === 1 ? null : String(b.track || '');
-    const specialization = grade === 2 ? String(b.specialization || '') : null;
+    const grade = Number(b.grade || b.level || 1), track = grade === 1 ? null : String(b.track || (grade === 2 ? 'medicine' : 'science'));
+    const specialization = grade === 2 ? String(b.specialization || 'الفيزياء') : null;
     if (name.length < 2) throw new Error('اكتب اسمك');
     if (!validEmail(email)) throw new Error('اكتب بريد إلكتروني صح');
     if (!phone) throw new Error('اكتب رقم موبايل مصري صح عليه واتساب (01xxxxxxxxx)');
@@ -416,10 +388,8 @@ async function localApi(path, opts = {}) {
   }
   if (p === '/api/progress/complete' && method === 'POST') {
     const u = requireUser(), subject = String(b.subject || ''), stage = Number(b.stage);
-    if (!subjectsFor(u.grade, u.track, u.specialization, u.chosen_subjects).includes(subject)) throw new Error('المادة دي مش من موادك المختارة');
-    if (!Number.isInteger(stage) || stage < 1 || stage > STAGES_PER_SUBJECT) throw new Error('مرحلة غير صحيحة');
-    if (stage < 21 && !unlockedStages(u)) throw new Error('قسم ذاكر مقفول — اشترك في باقة عشان تفتح المحاضرات');
-    if (stage < 21 && stage > unlockedStages(u)) throw new Error('المرحلة دي مقفولة، باقتك الحالية ما بتفتحهاش — رقّي الباقة');
+    if (subject !== 'المونتاج' && !subjectsFor(u.grade, u.track, u.specialization, u.chosen_subjects).includes(subject)) throw new Error('المادة دي مش من موادك المختارة');
+    if (!Number.isInteger(stage) || stage < 1 || stage > 40) throw new Error('مرحلة غير صحيحة');
     const before = DB.progress.filter(pr => pr.user_id === u.id).length;
     let pointsEarned = 0;
     if (!DB.progress.some(pr => pr.user_id === u.id && pr.subject === subject && pr.stage === stage)) {
@@ -482,7 +452,7 @@ async function localApi(path, opts = {}) {
     const qualified = DB.users.filter(r => r.referred_by === u.id &&
       DB.progress.some(pr => pr.user_id === r.id)).length;
     if (qualified < 5) throw new Error(`لسه محتاج ${5 - qualified} دعوات مكتملة`);
-    const prize = Math.random() < 0.6 ? 'normal' : 'premium';
+    const prize = 'assistant';
     DB.magic.push({ id: nextId(), user_id: u.id, prize_package: prize, status: 'pending', created_at: nowIso() });
     notifyAdmins('magic', 'طلب صندوق سحري', `${u.name} كسب ${PACKAGES[prize].name} ومستني مراجعة`);
     saveDb();
@@ -623,7 +593,7 @@ async function localApi(path, opts = {}) {
     const student = userById(r.user_id);
     if (m[2] === 'approve') {
       r.status = 'approved'; activatePackage(student, r.package_code);
-      notify(student.id, 'package', 'باقتك اتفعّلت ✅', `باقة ${PACKAGES[r.package_code].name} بقت شغالة على كل مواد صفك`);
+      notify(student.id, 'package', 'باقتك اتفعّلت ✅', `باقة ${PACKAGES[r.package_code].name} بقت شغالة شهر كامل 🎬`);
     } else {
       r.status = 'rejected'; r.admin_note = String(b.note || '');
       notify(student.id, 'package', 'طلب الشحن اترفض', r.admin_note || 'راجع التحويل وكلّم خدمة العملاء');
@@ -654,7 +624,7 @@ async function localApi(path, opts = {}) {
     requireAdmin(); const target = userById(Number(m[1]));
     if (!target) throw new Error('المستخدم مش موجود');
     if (b.packageCode) { activatePackage(target, b.packageCode);
-      notify(target.id, 'package', 'باقتك اتفعّلت ✅', `باقة ${PACKAGES[b.packageCode].name} بقت شغالة على كل مواد صفك`);
+      notify(target.id, 'package', 'باقتك اتفعّلت ✅', `باقة ${PACKAGES[b.packageCode].name} بقت شغالة شهر كامل 🎬`);
     } else { target.package_code = null; target.package_until = null; }
     saveDb(); return { ok: true };
   }
@@ -794,7 +764,7 @@ function videoHtml(lesson, subj, stage) {
       <small>🎬 فيديو الشرح + مذكرة + أسئلة وواجب + امتحان محاضرة</small></div></section>`;
 }
 function logoHtml() {
-  return `<div class="logo"><span class="logo-badge">📖💡</span><span><b>فهمها سهلة</b><small>شرح بسيط وامتحان يطمنك</small></span></div>`;
+  return `<div class="logo"><span class="logo-badge">🎬</span><span><b>فهمها سهلة</b><small>مونتاج احترافي... ببساطة</small></span></div>`;
 }
 function trialBar() {
   return SUPABASE_MODE ? '' : `<div class="trialbar">⚠️ وضع تجربة محلي: البيانات على جهازك بس، ورمز التأكيد هيظهر قدامك للتجربة.</div>`;
@@ -806,8 +776,8 @@ function renderAuth(mode = 'login', extra = '') {
   const specOpts = t => ((catalog.specializations || SPECIALIZATIONS)[t] || []).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
   app.innerHTML = `<div class="auth">
     <div class="auth-hero">${logoHtml()}
-      <h1>أهلًا بيك 👋</h1><p>شرح بسيط وامتحان يطمنك — أولى وتانية بكالوريا وتالتة ثانوي</p>
-      <div class="auth-chips"><span>📚 شرح</span><span>📝 امتحانات</span><span>🏆 مسابقات</span><span>🎁 صندوق سحري</span></div>
+      <h1>أهلًا بيك 👋</h1><p>مونتاج احترافي... ببساطة — اعمل مونتاج بنفسك، أو خلي المساعد الذكي يعملهولك</p>
+      <div class="auth-chips"><span>🎬 محرر احترافي</span><span>🤖 مساعد مونتاج</span><span>🎓 اتعلم المونتاج</span><span>🎁 صندوق سحري</span></div>
     </div>
     ${trialBar()}
     <div class="tabs">
@@ -825,49 +795,18 @@ function renderAuth(mode = 'login', extra = '') {
       <div class="field"><label>البريد الإلكتروني</label><input name="email" type="email" required autocomplete="email"></div>
       <div class="field"><label>رقم الموبايل المصري (عليه واتساب)</label><input name="phone" inputmode="tel" placeholder="01xxxxxxxxx" required autocomplete="tel"></div>
       <div class="field"><label>كلمة السر (8 حروف على الأقل)</label><input name="password" type="password" required autocomplete="new-password"></div>
-      <div class="field"><label>الصف</label><select name="grade" id="gradeSel"><option value="1">أولى بكالوريا</option><option value="2">تانية بكالوريا</option><option value="3">تالتة ثانوي</option></select></div>
-      <div class="field" id="trackWrap" style="display:none"><label id="trackLabel">المسار</label><select name="track" id="trackSel">${trackOpts(2)}</select></div>
-      <div class="field" id="specWrap" style="display:none"><label>مادة التخصص (اختار واحدة)</label><select name="specialization" id="specSel">${specOpts('medicine')}</select></div>
-      <div class="field"><label>موادك اللي عاوزها على المنصة</label>
-        <div id="chosenWrap" class="chosen-grid"></div>
-        <p class="small">شيل علامة أي مادة مش عاوزها (مثلًا الرياضيات) ومش هتظهر لك. سعر الباقة زي ما هو ومش بيقل.</p></div>
+      <div class="field"><label>مستواك في المونتاج</label><select name="level" id="levelSel"><option value="1">مبتدئ 🌱</option><option value="2">متوسط 🎬</option><option value="3">محترف 🔥</option></select></div>
       <div class="field"><label>كود دعوة صاحبك (اختياري)</label><input name="inviteCode"></div>
       <p class="small">هنبعت رمز تأكيد على بريدك، والرقم والبريد مينفعش يتسجلوا في حسابين.</p>
       <button class="btn big" style="width:100%">اعمل حسابي ✨</button></form>` : ''}
     </div></div>`;
-  const gradeSel = document.getElementById('gradeSel');
-  if (gradeSel) {
-    const syncChosen = () => {
-      const g = Number(gradeSel.value);
-      const trackSel = document.getElementById('trackSel');
-      const subs = allSubjectsFor(g, g === 1 ? null : trackSel.value,
-        g === 2 ? document.getElementById('specSel').value : null);
-      document.getElementById('chosenWrap').innerHTML = subs.map(sub =>
-        `<label class="chosen-chip"><input type="checkbox" name="chosenSubjects" value="${esc(sub)}" checked> ${esc(sub)}</label>`).join('');
-    };
-    const sync = () => {
-      const g = gradeSel.value;
-      document.getElementById('trackWrap').style.display = g === '1' ? 'none' : '';
-      document.getElementById('trackLabel').textContent = g === '3' ? 'الشعبة' : 'المسار';
-      const trackSel = document.getElementById('trackSel');
-      trackSel.innerHTML = trackOpts(g);
-      document.getElementById('specWrap').style.display = g === '2' ? '' : 'none';
-      if (g === '2') document.getElementById('specSel').innerHTML = specOpts(trackSel.value);
-      syncChosen();
-    };
-    gradeSel.onchange = sync;
-    document.getElementById('trackSel').onchange = e => {
-      if (gradeSel.value === '2') document.getElementById('specSel').innerHTML = specOpts(e.target.value);
-      syncChosen();
-    };
-    document.getElementById('specSel').onchange = syncChosen;
-    syncChosen();
-  }
   document.getElementById('f').onsubmit = async e => {
     e.preventDefault();
     const fd = new FormData(e.target);
     const b = Object.fromEntries(fd);
-    if (mode === 'register') b.chosenSubjects = fd.getAll('chosenSubjects');
+    if (mode === 'register') { const lv = Number(b.level || 1); b.grade = lv;
+        b.track = lv === 2 ? 'medicine' : lv === 3 ? 'science' : '';
+        b.specialization = lv === 2 ? 'الفيزياء' : ''; b.chosenSubjects = []; }
     try {
       if (mode === 'login') {
         await api('/api/auth/login', { method: 'POST', body: JSON.stringify(b) });
@@ -947,9 +886,9 @@ function nav() {
   const item = (v, icon, label) => `<button class="${view === v ? 'on' : ''}" onclick="go('${v}')"><span class="navicon">${icon}</span>${label}${v === 'notifications' && me.unread ? `<span class="dot">${me.unread}</span>` : ''}</button>`;
   return `<nav class="bottomnav">
     ${item('home', '🏠', 'الرئيسية')}
-    ${item('zaker', '📚', 'ذاكر')}
-    <button class="center-gift ${view === 'packages' ? 'on' : ''}" onclick="go('packages')" aria-label="الباقات"><span>🎁</span><small>الباقات</small></button>
-    ${item('notifications', '🔔', 'إشعارات')}
+    ${item('editor', '🎬', 'المحرر')}
+    <button class="center-gift ${view === 'ai' ? 'on' : ''}" onclick="go('ai')" aria-label="مساعد المونتاج"><span>🤖</span><small>المساعد</small></button>
+    ${item('learn', '🎓', 'اتعلم')}
     ${item('support', '💬', 'خدمة العملاء')}
   </nav>`;
 }
@@ -972,17 +911,21 @@ function pageError(e) {
     <button class="btn" onclick="go(view)">حاول تاني</button></div>`;
 }
 function renderShell() {
-  if (view === 'assistant') return renderChat('assistant');
+  if (view === 'assistant') view = 'ai';
   if (view === 'support') return renderChat('support');
   const u = me.user;
   let body = '';
   if (view === 'home') body = homeHtml();
-  else if (view === 'zaker') body = zakerHtml();
+  else if (view === 'learn') body = learnHtml();
+  else if (view === 'learnLesson') body = learnLessonHtml();
+  else if (view === 'zaker') body = learnHtml();
   else if (view === 'subject') body = subjectHtml();
   else if (view === 'stage') body = stageHtml();
   app.innerHTML = `<div class="wrap">${topbar()}${trialBar()}${body}<div id="page"></div></div>${nav()}`;
   const load = async fn => { try { await fn(); } catch (e) { document.getElementById('page').innerHTML = pageError(e); } };
   if (view === 'packages') load(renderPackages);
+  if (view === 'editor') load(async () => renderEditor());
+  if (view === 'ai') load(async () => renderAiMontage());
   if (view === 'notifications') load(renderNotifications);
   if (view === 'competition') load(renderCompetition);
   if (view === 'exam') load(renderExam);
@@ -992,57 +935,42 @@ function renderShell() {
 }
 function homeHtml() {
   const u = me.user;
-  const doneSet = new Set(me.progress.map(p => p.subject + ':' + p.stage));
-  const totalStages = u.subjects.length * catalog.stagesPerSubject;
-  const pct = totalStages ? Math.round(me.progress.length / totalStages * 100) : 0;
-  let next = null;
-  for (const s of u.subjects) for (let st = 1; st <= catalog.stagesPerSubject; st++)
-    if (!doneSet.has(s + ':' + st)) { next = { s, st }; break; }
-  if (!next && u.subjects.length) next = { s: u.subjects[0], st: 1 };
-  const pkgName = u.packageCode ? (catalog.packages.find(p => p.code === u.packageCode)?.name || u.packageCode) : 'لسه مفيش باقة';
+  const active = hasAssistantPkg(u);
   const sections = [
-    ['📚', 'ذاكر', me.unlockedStages ? `${u.subjects.length} موادك المختارة · شرح وأسئلة وامتحان في كل محاضرة` : 'موادك المختارة مقفولة — اشترك في باقة عشان تفتحها 🔒', "go('zaker')"],
-    ['📝', 'امتحن — الشهري', (() => { const t = monthTasks(me.progress, u.subjects); return t.eligible ? 'مهام الشهر خلصت ✅ خش امتحن نماذجك' : `مهام الشهر: ${t.total} محاضرات · فاضل مواد: ${t.missing.length}`; })(), "go('exam')"],
-    ['👤', 'حسابي وموادي المختارة', `${u.subjects.length} مواد ظاهرة لك · عدّل اختيارك`, "go('profile')"],
-    ['⭐', 'نقاطي', `رصيدك ${u.points} نقطة · كل محاضرة تكسبك من 5 لـ50 نقطة`, "go('points')"],
-    ['🎁', 'الصندوق السحري', `بيجيب باقات · دعوات مكتملة ${me.referrals.qualified} من ${me.referrals.needed}`, "go('points')"],
-    ['💎', 'الباقات', 'العادية 30 · المميزة 55 · الجامدة أوي 155 جنيه', "go('packages')"],
-    ['🏆', 'المسابقة والترتيب', 'نافس صحابك بالنقاط وشوف مركزك', "go('competition')"],
-    ['🤖', 'المساعد الذكي', 'اسأله عن أي درس أو عن المنصة', "go('assistant')"],
+    ['🎬', 'المحرر الاحترافي', 'قص وسرعة وفلاتر ونصوص وأبعاد ودمج — مجانًا', "go('editor')"],
+    ['🤖', 'مساعد المونتاج الذكي', active ? 'ارفع فيديو وقوله اعمل كذا وكذا ✅ مفعّل' : 'ارفع فيديو وقوله يعمل إيه — بباقة 25 جنيه/شهر 🔒', "go('ai')"],
+    ['🎓', 'اتعلم المونتاج', '4 محاضرات: أساسيات، قص وإيقاع، صوت، ألوان وتصدير', "go('learn')"],
+    ['💎', 'باقة تفعيل المساعد', '25 جنيه في الشهر — باقة واحدة بس', "go('packages')"],
+    ['⭐', 'نقاطي', `رصيدك ${u.points} نقطة · من محاضرات المونتاج`, "go('points')"],
+    ['🎁', 'الصندوق السحري', `بيجيب باقة المساعد شهر مجانًا · دعوات ${me.referrals.qualified} من ${me.referrals.needed}`, "go('points')"],
+    ['👤', 'حسابي', `مستواك: ${levelName(u.grade)}`, "go('profile')"],
     ['💬', 'خدمة العملاء', 'كلّمنا لو وقفت معاك أي حاجة', "go('support')"],
     ['🔔', 'الإشعارات', me.unread ? `عندك ${me.unread} إشعار جديد` : 'كل جديد هيوصلك هنا', "go('notifications')"],
   ];
   return `
   <section class="hero-explain anim">
-    <div class="hero-badge">💡</div>
+    <div class="hero-badge">🎬</div>
     <h1>أهلًا، ${esc(u.name.split(' ')[0])} 👋</h1>
-    <p class="hero-slogan">فهمها سهلة — شرح بسيط وامتحان يطمنك</p>
-    <p>${gradeName(u.grade)}${u.track ? ' — ' + esc(trackName(u.grade, u.track)) : ''}${u.specialization ? ' · تخصص: ' + esc(u.specialization) : ''} · باقتك: <b>${esc(pkgName)}</b></p>
+    <p class="hero-slogan">فهمها سهلة — مونتاج احترافي... ببساطة</p>
+    <p>مستواك: <b>${levelName(u.grade)}</b> · المساعد الذكي: <b>${active ? 'مفعّل ✅ لحد ' + esc(String(u.packageUntil || '').slice(0, 10)) : 'مش مفعّل 🔒'}</b></p>
     <div class="steps">
-      <div><span>1️⃣</span><b>اتعلم</b><small>شرح كل درس ببساطة</small></div>
-      <div><span>2️⃣</span><b>اتدرب وامتحن</b><small>أسئلة بمستويات وتصحيح فوري</small></div>
-      <div><span>3️⃣</span><b>اكسب</b><small>نقاط من كل محاضرة وباقات من الصندوق</small></div>
+      <div><span>1️⃣</span><b>ارفع فيديو</b><small>من موبايلك على طول</small></div>
+      <div><span>2️⃣</span><b>اعمل مونتاج</b><small>بنفسك أو بالمساعد الذكي</small></div>
+      <div><span>3️⃣</span><b>نزّل النتيجة</b><small>جاهزة للنشر على أي منصة</small></div>
     </div>
   </section>
   <section class="points-treasure anim" style="animation-delay:60ms">
     <div style="flex:1"><h3>⭐ نقاطك: ${u.points} نقطة</h3>
-      <p class="small">كل محاضرة تخلصها لأول مرة تكسبك نقاط عشوائية من 5 لـ50 نقطة ⭐ · محاضرات منجزة: 🔥 ${me.progress.length}</p></div>
+      <p class="small">كل محاضرة مونتاج تخلصها لأول مرة تكسبك من 5 لـ50 نقطة ⭐ · محاضرات منجزة: 🔥 ${me.progress.length}</p></div>
     <button class="btn gold" onclick="go('points')">نقاطي والصندوق 🎁</button>
   </section>
-  ${next && me.unlockedStages ? `<section class="continue-card anim" style="animation-delay:120ms">
-    <div class="continue-text"><small>كمّل من حيث وقفت</small>
-      <h2>${esc(next.s)} — المرحلة ${next.st}</h2>
-      <div class="progressbar"><i style="width:${pct}%"></i></div>
-      <small>أنجزت ${me.progress.length} من ${totalStages} مرحلة (${pct}٪) · المفتوح لك ${me.unlockedStages} مراحل في كل مادة</small>
-      <button class="btn white" onclick="openStage(${jsq(next.s)},${next.st})">أكمل الآن ▶</button></div>
-    <div class="continue-art">📚<span class="play">▶</span></div>
-  </section>` : `<section class="continue-card anim" style="animation-delay:120ms">
-    <div class="continue-text"><small>ذاكر 📚</small>
-      <h2>🔒 موادك مقفولة لحد ما تشترك</h2>
-      <small>اشترك في باقة عشان تفتح ذاكر ومحاضرات موادك المختارة وتكسب نقاط من كل محاضرة.</small>
-      <button class="btn white" onclick="go('packages')">شوف الباقات 🎁</button></div>
-    <div class="continue-art">🔒</div>
-  </section>`}
+  <section class="continue-card anim" style="animation-delay:120ms">
+    <div class="continue-text"><small>مساعد المونتاج الذكي 🤖</small>
+      <h2>${active ? 'ارفع فيديو وقوله يعمل إيه' : 'فعّل المساعد بـ25 جنيه في الشهر'}</h2>
+      <small>«قص من ثانية 5 ل20، حط نص، فلتر سينمائي، حوّله 9:16» — وهو ينفذ ويرجعلك النتيجة.</small>
+      <button class="btn white" onclick="go('${active ? 'ai' : 'packages'}')">${active ? 'جرّب المساعد 🤖' : 'فعّل المساعد 💎'}</button></div>
+    <div class="continue-art">🎬<span class="play">▶</span></div>
+  </section>
   <div class="section-head"><h2>أقسام المنصة</h2><span class="small">دوس على أي قسم</span></div>
   <section class="section-cards">
     ${sections.map(([icon, title, desc, act], i) => `<button class="sec-card anim" style="animation-delay:${i * 60}ms" onclick="${act}">
@@ -1090,7 +1018,7 @@ function subjectHtml() {
   const row = (stage, title, sub) => { if (stage >= 21) sub = 'مجانًا للجميع 🎁 · ' + sub;
     const open = stage <= me.unlockedStages || stage >= 21, done = doneSet.has(s + ':' + stage);
     return `<div class="stage ${open ? '' : 'lock'}"><span class="stage-num">${done ? '✅' : stage}</span>
-      <span style="flex:1"><b>${esc(title)}</b><br><small class="small">${done ? 'منجزة — تقدر تراجعها' : open ? sub : me.unlockedStages ? 'مقفولة — رقّي باقتك تفتحها (العادية أول درسين · المميزة ٥ · الجامدة الكل)' : 'مقفولة — اشترك في باقة عشان تفتح ذاكر'}</small></span>
+      <span style="flex:1"><b>${esc(title)}</b><br><small class="small">${done ? 'منجزة — تقدر تراجعها' : open ? sub : me.unlockedStages ? 'مقفولة' : 'مقفولة — اشترك في باقة عشان تفتح ذاكر'}</small></span>
       ${open || done ? `<button class="btn alt" onclick="openStage(${jsq(s)},${stage})">${done ? 'راجع' : 'ابدأ'} ▶</button>` : lockBtn}</div>`;
   };
   const body = lessons.length ? `
@@ -1704,20 +1632,15 @@ async function claimMagic() {
 async function renderProfile() {
   me = await api('/api/me');
   const u = me.user;
-  const all = u.allSubjects || u.subjects;
-  const chosen = u.chosenSubjects && u.chosenSubjects.length ? u.chosenSubjects : all;
+  const active = hasAssistantPkg(u);
   document.getElementById('page').innerHTML = `
   <section class="continue-card anim"><div class="continue-text"><small>حسابي</small>
     <h2>👤 ${esc(u.name)}</h2>
-    <small>${gradeName(u.grade)}${u.track ? ' — ' + esc(trackName(u.grade, u.track)) : ''}${u.specialization ? ' · تخصص: ' + esc(u.specialization) : ''} · ⭐ ${u.points} نقطة</small></div>
+    <small>مستواك في المونتاج: ${levelName(u.grade)} · ⭐ ${u.points} نقطة · كود دعوتك <b dir="ltr">${esc(u.inviteCode)}</b></small></div>
     <div class="continue-art">👤</div></section>
-  <section class="card anim"><h3 style="margin-top:0">📚 موادي المختارة</h3>
-    <p class="small">اختار المواد اللي عاوزها تظهر لك على المنصة، وشيل علامة أي مادة مش عاوزها (مثلًا الرياضيات). سعر الباقة زي ما هو ومش بيقل مهما قللت مواد.</p>
-    <div class="chosen-grid" id="profileChosen">
-      ${all.map(sub => `<label class="chosen-chip"><input type="checkbox" value="${esc(sub)}" ${chosen.includes(sub) ? 'checked' : ''}> ${esc(sub)}</label>`).join('')}
-    </div>
-    <button class="btn big" style="width:100%;margin-top:12px" onclick="saveChosenSubjects()">احفظ موادي ✅</button>
-    <p class="small">مهام الشهر والامتحان الشهري بيتحسبوا على موادك المختارة بس.</p></section>
+  <section class="card anim"><h3 style="margin-top:0">🤖 باقة تفعيل المساعد</h3>
+    <p>${active ? `مفعّلة ✅ لحد ${esc(String(u.packageUntil || '').slice(0, 10))}` : 'مش مفعّلة 🔒 — 25 جنيه في الشهر ومساعد المونتاج الذكي يشتغل معاك.'}</p>
+    <button class="btn big" style="width:100%" onclick="go('${active ? 'ai' : 'packages'}')">${active ? 'روح للمساعد 🤖' : 'فعّل المساعد 💎'}</button></section>
   <div class="card center"><button class="btn ghost" onclick="logout()">تسجيل الخروج</button></div>`;
 }
 async function saveChosenSubjects() {
@@ -1747,9 +1670,9 @@ async function renderCompetition() {
 // ===== امتحن: الامتحان الشهري (دورة 28 يوم × 4 نماذج × 15 سؤال لكل مادة مختارة) =====
 function examPrizesHtml() {
   return `<div class="prizes">
-    <div class="prize gold-prize"><span>🥇</span><b>المركز الأول</b><small>الباقة الجامدة أوي مجانًا</small></div>
-    <div class="prize"><span>🥈</span><b>المراكز 2 – 11</b><small>10 رابحين: الباقة المميزة مجانًا</small></div>
-    <div class="prize"><span>🥉</span><b>المراكز 12 – 111</b><small>100 رابح: الباقة العادية مجانًا</small></div>
+    <div class="prize gold-prize"><span>🥇</span><b>المركز الأول</b><small>باقة تفعيل المساعد 3 شهور مجانًا</small></div>
+    <div class="prize"><span>🥈</span><b>المراكز 2 – 11</b><small>10 رابحين: باقة تفعيل المساعد شهرين مجانًا</small></div>
+    <div class="prize"><span>🥉</span><b>المراكز 12 – 111</b><small>100 رابح: باقة تفعيل المساعد شهر مجانًا</small></div>
   </div><p class="small center">عدد الرابحين 111 في كل دورة — الترتيب بمجموع درجات النماذج، والجوائز بتتوزع من الإدارة بعد قفل الدورة.</p>`;
 }
 async function renderExam() {
@@ -1842,12 +1765,12 @@ async function renderPoints() {
       <span class="stage-num">⭐</span><span style="flex:1"><b>${points} نقطة</b></span>
       <span class="badge">${pct}٪</span></div>`).join('')}
     <p class="small">النتيجة عشوائية وبتتحسب في السيرفر أول ما تخلص المحاضرة، وكل محاضرة بتديك نقاط مرة واحدة بس.</p>
-    <button class="btn big" style="width:100%" onclick="go('zaker')">روح ذاكر واكسب نقاط 📚</button>
+    <button class="btn big" style="width:100%" onclick="go('learn')">اتعلم المونتاج واكسب نقاط 🎓</button>
   </section>
   <section class="magic-banner anim" id="magic">
     <div class="magic-art">🎁</div>
     <div style="flex:1"><h3>الصندوق السحري بيجيب باقات 🎁</h3>
-      <p>ادعُ 5 صحابك بكودك <b dir="ltr">${esc(u.inviteCode)}</b> يسجلوا ويكملوا أول محاضرة، وافتح الصندوق واكسب باقة مجانًا: <b>60٪ العادية / 40٪ المميزة</b>.</p>
+      <p>ادعُ 5 صحابك بكودك <b dir="ltr">${esc(u.inviteCode)}</b> يسجلوا ويكملوا أول محاضرة مونتاج، وافتح الصندوق واكسب <b>باقة تفعيل المساعد شهر مجانًا</b>.</p>
       <p class="small">دعوات مكتملة: <b>${me.referrals.qualified} من ${me.referrals.needed}</b></p></div>
     ${me.referrals.claim ? `<span class="badge">طلبك: ${esc(me.referrals.claim.prize)} — ${esc(me.referrals.claim.status)}</span>`
       : `<button class="btn white" ${me.referrals.qualified < 5 ? 'disabled' : ''} onclick="claimMagic()">افتح الصندوق 🎁</button>`}
@@ -1866,11 +1789,11 @@ async function renderPackages() {
   const mine = await api('/api/recharge');
   document.getElementById('page').innerHTML = `
   <section class="continue-card anim"><div class="continue-text"><small>الباقات والشحن</small>
-    <h2>🎁 اختار باقتك</h2><small>حوّل من أي محفظة على الرقم <b dir="ltr">${esc(mine.paymentWalletNumber)}</b> وبعدين ارفع سكرين شوت التحويل هنا. الباقة على موادك المختارة، وسعرها ثابت ومش بيقل لو قللت مواد.</small></div>
+    <h2>💎 باقة تفعيل المساعد</h2><small>باقة واحدة بس: 25 جنيه في الشهر تفعّل مساعد المونتاج الذكي. حوّل من أي محفظة على الرقم <b dir="ltr">${esc(mine.paymentWalletNumber)}</b> وبعدين ارفع سكرين شوت التحويل هنا. المحرر اليدوي وتعليم المونتاج مجانًا.</small></div>
     <div class="continue-art">🎁</div></section>
   <div class="packages-teaser">${catalog.packages.map((p, i) => `<article class="card subject anim" style="animation-delay:${i * 60}ms">
     <h3>${esc(p.name)}</h3><div class="price">${p.price} <small>جنيه</small></div>
-    <p class="small">${p.stages ? `تفتح أول ${p.stages} مراحل` : 'تفتح كل المراحل'} في كل مواد صفك</p>
+    <p class="small">مساعد مونتاج ذكي لمدة شهر: ارفع فيديو وقوله يعمل إيه 🤖</p>
     <button class="btn alt" onclick="pickPackage('${p.code}')">اخترها</button></article>`).join('')}</div>
   <form class="card anim" id="rechargeForm"><h3 style="margin-top:0">طلب شحن باقة</h3>
     <div class="field"><label>الباقة</label><select name="packageCode" id="packageSel">${catalog.packages.map(p => `<option value="${p.code}">${esc(p.name)} — ${p.price} جنيه</option>`).join('')}</select></div>
@@ -1984,7 +1907,7 @@ async function renderAdmin() {
   const [statsD, usersD, rechargeD, supportD, magicD] = await Promise.all([
     api('/api/admin/stats'), api('/api/admin/users'), api('/api/admin/recharge'), api('/api/admin/support'), api('/api/admin/magic')]);
   const s = statsD.stats;
-  const statCards = [['الطلاب', s.users], ['مؤكدين', s.verified], ['محظورين', s.banned], ['معاهم باقة', s.withPackage],
+  const statCards = [['المستخدمين', s.users], ['مؤكدين', s.verified], ['محظورين', s.banned], ['معاهم باقة', s.withPackage],
     ['طلبات شحن مستنية', s.rechargePending], ['شحن مقبول', s.rechargeApproved], ['قيمة المقبول (جنيه)', s.rechargeApprovedValue],
     ['رسائل دعم غير مقروءة', s.supportOpen], ['إشعارات', s.notifications], ['محاضرات مضافة', s.lessons],
     ['مسابقات', s.competitions], ['صندوق سحري مستني', s.magicPending], ['مراحل مكتملة', s.progressDone],
@@ -1996,9 +1919,9 @@ async function renderAdmin() {
     <form id="settingsForm"><div class="field"><label>رقم محفظة الدفع</label><input name="paymentWalletNumber" value="${esc(statsD.settings.paymentWalletNumber)}"></div>
     <div class="field"><label>جائزة المسابقة الأسبوعية</label><input name="competitionPrize" value="${esc(statsD.settings.competitionPrize)}" placeholder="مثال: باقة مميزة مجانًا"></div>
     <button class="btn">احفظ الإعدادات</button></form></div>
-  <div class="card"><h3 style="margin-top:0">🏆 جوائز الامتحان الشهري (امتحن)</h3>
-    <p class="small">111 رابح في كل دورة 28 يوم: الأول الجامدة أوي، مراكز 2–11 المميزة، مراكز 12–111 العادية — كلها مجانًا وبتتفعّل على حساباتهم مع إشعار. التوزيع مرة واحدة بس لكل دورة، والأفضل بعد قفل الدورة.</p>
-    <button class="btn" onclick="distributeMonthlyPrizes()">وزّع جوائز الامتحان الشهري</button></div>
+  <div class="card"><h3 style="margin-top:0">🏆 جوائز تحدي المونتاج</h3>
+    <p class="small">جوائز التحدي: باقة تفعيل المساعد شهر مجانًا للرابحين، وبتتفعّل على حساباتهم مع إشعار.</p>
+    <button class="btn" onclick="distributeMonthlyPrizes()">وزّع الجوائز</button></div>
   <div class="card"><h3 style="margin-top:0">طلبات شحن الباقات</h3>
     ${rechargeD.requests.length ? rechargeD.requests.map(r => `<div class="stage" style="flex-wrap:wrap">
       <span style="flex:1"><b>${esc(r.name)}</b> (${esc(r.email)})<br><span class="small">${esc(catalog.packages.find(p => p.code === r.package_code)?.name || r.package_code)} — ${r.amount} جنيه — حوّل من ${esc(r.sender_phone)}${r.duplicate_of ? ' — ⚠️ نفس السكرين شوت اتبعت قبل كده (طلب #' + r.duplicate_of + ')' : ''}</span></span>
@@ -2036,7 +1959,7 @@ async function renderAdmin() {
   <div class="card" style="overflow-x:auto"><h3 style="margin-top:0">المستخدمون</h3>
     <table><tr><th>الاسم</th><th>البريد / الرقم</th><th>الصف</th><th>الباقة</th><th>نقاط</th><th>الحالة</th><th>إجراءات</th></tr>
     ${usersD.users.map(u => `<tr><td><b>${esc(u.name)}</b>${u.role === 'admin' ? ' 👑' : ''}</td>
-      <td>${esc(u.email)}<br><span class="small">${esc(u.phone)}</span></td><td>${gradeName(u.grade)}${u.track ? '<br><span class="small">' + esc(trackName(u.grade, u.track)) + '</span>' : ''}${u.specialization ? '<br><span class="small">تخصص: ' + esc(u.specialization) + '</span>' : ''}<br><span class="small">مواده: ${u.chosen_subjects && u.chosen_subjects.length ? esc(u.chosen_subjects.join('، ')) : 'كل المواد'}</span></td>
+      <td>${esc(u.email)}<br><span class="small">${esc(u.phone)}</span></td><td><span class="small">مستواه: ${levelName(u.grade)}</span></td>
       <td>${u.package_code ? esc(catalog.packages.find(p => p.code === u.package_code)?.name || u.package_code) : '—'}</td><td>${u.points}</td>
       <td>${u.banned ? '<span class="badge bad">محظور</span>' : (u.email_verified || u.whatsapp_verified) ? '<span class="badge">مؤكد</span>' : '<span class="badge warn">غير مؤكد</span>'}</td>
       <td><div class="row">
@@ -2084,5 +2007,83 @@ async function adminUser(id, action) {
 async function grantPackage(id) {
   const packageCode = document.getElementById('pkg-' + id).value || null;
   try { await api(`/api/admin/users/${id}/package`, { method: 'POST', body: JSON.stringify({ packageCode }) }); toast('تم تحديث الباقة'); renderAdmin(); } catch (e) { toast(e.message); }
+}
+
+// ===== اتعلم المونتاج: 4 محاضرات أصلية + أسئلة مصححة =====
+let currentLearn = null;
+const montageLessons = () => (window.MONTAGE_COURSE && window.MONTAGE_COURSE.lessons) || [];
+function learnHtml() {
+  const done = new Set(me.progress.filter(x => x.subject === 'المونتاج').map(x => x.stage));
+  return `<section class="continue-card anim"><div class="continue-text"><small>اتعلم المونتاج 🎓</small>
+    <h2>كورس المونتاج الاحترافي</h2>
+    <small>4 محاضرات بشرح مفصل وأسئلة مصححة بمستويات سهل ومتوسط وصعب — مجانًا للجميع، وكل محاضرة تكسبك نقاط ⭐</small></div>
+    <div class="continue-art">🎓</div></section>
+  <section class="section-cards">
+    ${montageLessons().map((l, i) => `<button class="sec-card anim" style="animation-delay:${i * 60}ms" onclick="openLearn(${l.index})">
+      <span class="sec-icon">${done.has(l.index) ? '✅' : '🎬'}</span><b>محاضرة ${l.index}: ${esc(l.title)}</b>
+      <small>${esc(l.unit || '')} · ${(l.questions || []).length} سؤال واجب + امتحان ${(l.exam || []).length}</small></button>`).join('')}
+  </section>`;
+}
+function openLearn(index) { currentLearn = index; view = 'learnLesson'; renderShell(); window.scrollTo(0, 0); }
+function learnLessonHtml() {
+  const l = montageLessons().find(x => x.index === currentLearn) || montageLessons()[0];
+  if (!l) return '<div class="card center">المحاضرات بتتجهز 🎬</div>';
+  const done = me.progress.some(x => x.subject === 'المونتاج' && x.stage === l.index);
+  return `<button class="linkbtn" onclick="go('learn')">→ رجوع لمحاضرات المونتاج</button>
+  <section class="continue-card anim"><div class="continue-text"><small>${esc(l.unit || 'اتعلم المونتاج')}</small>
+    <h2>🎬 محاضرة ${l.index}: ${esc(l.title)}</h2>
+    <small>${done ? 'منجزة ✅ تقدر تراجعها في أي وقت' : 'شرح مفصل + أسئلة واجب + امتحان محاضرة، واكسب من 5 لـ50 نقطة ⭐'}</small></div>
+    <div class="continue-art">🎓</div></section>
+  <section class="card anim lesson-body"><h3 style="margin-top:0">🎯 هنتعلم إيه؟</h3>
+    <ul class="lesson-list">${(l.objectives || []).map(g => `<li>✅ ${esc(g)}</li>`).join('')}</ul></section>
+  <section class="card anim lesson-body"><h3 style="margin-top:0">📖 الشرح بالتفصيل</h3>
+    ${(l.sections || []).map(sec => `<h4 class="lesson-h">${esc(sec.h)}</h4>${paras(sec.body)}${sec.example ? `<div class="lesson-example">✏️ <b>مثال محلول:</b>${paras(sec.example)}</div>` : ''}`).join('')}
+    <h4 class="lesson-h">⭐ أهم الأفكار</h4>
+    <ul class="lesson-list">${(l.keyIdeas || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    <h4 class="lesson-h">⚠️ أخطاء شائعة</h4>
+    <ul class="lesson-list">${(l.mistakes || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>
+  <section class="card anim lesson-body"><h3 style="margin-top:0">📄 المذكرة الملخصة</h3>
+    <pre class="lesson-summary">${esc(l.summary || '')}</pre>
+    <div class="row"><button class="btn alt" onclick="downloadLearnNotes()">📥 تحميل المذكرة</button>
+    <button class="btn alt" onclick="startLearnPractice()">🎮 أسئلة وواجب (${(l.questions || []).length})</button>
+    <button class="btn" onclick="startLearnExam()">📝 امتحان المحاضرة</button></div></section>
+  <div id="quizArea"></div>`;
+}
+function downloadLearnNotes() {
+  const l = montageLessons().find(x => x.index === currentLearn);
+  if (!l) return;
+  const text = `فهمها سهلة — مونتاج احترافي... ببساطة\nمحاضرة ${l.index}: ${l.title}\n\nأهداف المحاضرة:\n` +
+    (l.objectives || []).map(g => '- ' + g).join('\n') + `\n\nالملخص:\n${l.summary || ''}\n\nأهم الأفكار:\n` +
+    (l.keyIdeas || []).map(x => '- ' + x).join('\n') + `\n\nأخطاء شائعة:\n` +
+    (l.mistakes || []).map(x => '- ' + x).join('\n') + `\n\nأسئلة تثبيت (بالإجابات والشرح):\n` +
+    (l.questions || []).map((q, i) => `${i + 1}. [${q.level}] ${q.q}\n   الإجابة: ${q.opts[q.correct]}\n   ليه؟ ${q.why || ''}`).join('\n\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/plain;charset=utf-8' }));
+  a.download = `مذكرة-مونتاج-${l.title}.txt`; a.click();
+  URL.revokeObjectURL(a.href); toast('نزلت المذكرة 📄');
+}
+function startLearnPractice() {
+  const l = montageLessons().find(x => x.index === currentLearn);
+  startGamifiedQuiz({ containerId: 'quizArea', title: 'أسئلة وواجب — ' + l.title, mode: 'practice',
+    qs: (l.questions || []).map(q => ({ subject: 'المونتاج', ...q })) });
+}
+function startLearnExam() {
+  const l = montageLessons().find(x => x.index === currentLearn);
+  startGamifiedQuiz({ containerId: 'quizArea', title: 'امتحان محاضرة — ' + l.title, mode: 'practice',
+    timeLimitSec: (l.exam || []).length * 60,
+    qs: (l.exam || []).map(q => ({ subject: 'المونتاج', ...q })),
+    onFinish: async ({ score, total, failed }) => {
+      const after = document.getElementById('quizAfter');
+      if (!failed && score >= Math.ceil(total * 0.6)) {
+        try {
+          const r = await api('/api/progress/complete', { method: 'POST',
+            body: JSON.stringify({ subject: 'المونتاج', stage: l.index }) });
+          me = await api('/api/me');
+          toast(r.pointsEarned ? `🎉 كسبت ${r.pointsEarned} نقطة! رصيدك ${r.balance ?? r.points} ⭐` : 'المحاضرة منجزة قبل كده ✅');
+          if (after) after.innerHTML = `<button class="btn big" style="width:100%" onclick="go('learn')">ارجع للمحاضرات 🎓</button>`;
+        } catch (e) { toast(e.message); }
+      } else if (after) after.innerHTML =
+        `<p class="badge warn">محتاج ${Math.ceil(total * 0.6)} إجابات صح على الأقل — راجع الشرح وحاول تاني 💪</p>`;
+    } });
 }
 boot();

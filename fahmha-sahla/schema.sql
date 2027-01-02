@@ -1274,3 +1274,531 @@ grant execute on function public.complete_stage(text,int) to authenticated;
 -- إلغاء آلية فتح الكنز بـ100 نقطة: الدالة والجدول يفضلوا موجودين بدون ضرر،
 -- بس محدش يقدر يناديها من التطبيق بعد كده.
 revoke execute on function public.open_treasure() from authenticated;
+
+-- ============================================================
+-- ترحيل المونتاج: باقة واحدة شهرية (نفس migration-montage.sql)
+-- ============================================================
+-- ============================================================
+-- فهمها سهلة — ترحيل المونتاج: باقة واحدة شهرية (assistant) بـ25 جنيه
+-- شغّله مرة واحدة في Supabase SQL Editor. آمن لإعادة التشغيل (idempotent).
+--
+-- الباقة الوحيدة الجديدة: code = 'assistant'، السعر 25 جنيه، التفعيل 30 يوم.
+-- التفعيل فوق باقة شغالة بيطوّل المدة 30 يوم من تاريخ الانتهاء الحالي
+-- (مش من النهاردة)، فالتجديد المبكر ما بيضيّعش أيام، والجوائز بتتكدس شهور.
+--
+-- ملاحظات مهمة:
+-- * حسابات الباقات القديمة (normal/premium/gamda1/gamda2) بتتحول لـ'assistant'
+--   مع الحفاظ على package_until زي ما هو، فمحدش بيخسر مدة دفعها.
+-- * سجلات الشحن/الصندوق/الامتحانات القديمة بتفضل بأكوادها القديمة في الجداول
+--   (تاريخ للمراجعة)، لكن مفيش أي طلب جديد غير بـ'assistant'.
+-- * طلب شحن أو صندوق قديم لسه pending واتوفق عليه بعد الترحيل هيتفعّل
+--   'assistant' لمدة 30 يوم (activate_package بتحوّل أي كود قديم).
+--   لو الطلب القديم كان باقة أغلى/أطول، الإدارة تعوّض الفرق يدويًا.
+-- * جوائز الامتحان الشامل والشهري: المركز الأول 3 شهور، 2–11 شهران،
+--   12–111 شهر واحد — كلها باقة 'assistant' وبتتكدس فوق أي مدة شغالة.
+-- ============================================================
+
+-- ---------- 1) قيود CHECK: السماح بـ'assistant' ----------
+-- بنشيل أي قيد CHECK قديم على أعمدة الباقات/الجوائز مهما كان اسمه،
+-- وبعدين نضيف القيود الجديدة بأسماء ثابتة. إعادة التشغيل آمنة.
+do $$
+declare r record;
+begin
+  for r in
+    select conname, conrelid::regclass as tbl
+      from pg_constraint
+     where contype = 'c'
+       and conrelid in (to_regclass('public.profiles'),
+                        to_regclass('public.recharge_requests'),
+                        to_regclass('public.magic_claims'),
+                        to_regclass('public.exam_attempts'),
+                        to_regclass('public.monthly_exam_attempts'))
+       and pg_get_constraintdef(oid) ~ '(package_code|prize_package)'
+  loop
+    execute format('alter table %s drop constraint %I', r.tbl, r.conname);
+  end loop;
+  -- قيد مرحلة التقدم: كان 1–8 في schema.sql، وcomplete_stage الحالية
+  -- (migration-content.sql) بتسمح لحد 40، فبنوسّعه عشان الإدخال ما يفشلش.
+  for r in
+    select conname, conrelid::regclass as tbl
+      from pg_constraint
+     where contype = 'c'
+       and conrelid = to_regclass('public.progress')
+       and pg_get_constraintdef(oid) ~ 'stage'
+  loop
+    execute format('alter table %s drop constraint %I', r.tbl, r.conname);
+  end loop;
+end $$;
+
+-- تحويل الحسابات القديمة للباقة الوحيدة مع الحفاظ على تاريخ الانتهاء
+update public.profiles
+   set package_code = 'assistant'
+ where package_code is not null and package_code <> 'assistant';
+
+alter table public.profiles
+  add constraint profiles_package_code_check
+  check (package_code is null or package_code = 'assistant');
+alter table public.recharge_requests
+  add constraint recharge_requests_package_code_check
+  check (package_code in ('assistant','normal','premium','gamda1','gamda2'));
+alter table public.magic_claims
+  add constraint magic_claims_prize_package_check
+  check (prize_package in ('assistant','normal','premium'));
+alter table public.exam_attempts
+  add constraint exam_attempts_prize_package_check
+  check (prize_package is null
+         or prize_package in ('assistant','normal','premium','gamda1'));
+alter table public.monthly_exam_attempts
+  add constraint monthly_exam_attempts_prize_package_check
+  check (prize_package is null
+         or prize_package in ('assistant','normal','premium','gamda1'));
+alter table public.progress
+  add constraint progress_stage_check
+  check (stage between 1 and 40);
+
+-- ---------- 2) السعر وعدد المراحل ----------
+-- package_price(code text) returns int — التوقيع الأصلي زي ما هو.
+-- أي كود غير 'assistant' بيرجع null، فكل الدوال اللي بتتحقق بالسعر
+-- (create_recharge/admin_set_package) هترفض الباقات القديمة تلقائيًا.
+create or replace function public.package_price(code text) returns int
+language sql immutable as $$
+  select case code when 'assistant' then 25 end;
+$$;
+
+-- package_stages(code text) returns int — التوقيع الأصلي زي ما هو.
+-- 99 = كل المحاضرات مفتوحة طول ما الباقة شغالة (قيمة غير ضارة).
+create or replace function public.package_stages(code text) returns int
+language sql immutable as $$
+  select case code when 'assistant' then 99 else 0 end;
+$$;
+
+-- ---------- 3) التفعيل: 30 يوم، وبيطوّل لو الباقة شغالة ----------
+-- activate_package(p_user uuid, p_code text) returns void — التوقيع الأصلي.
+-- أي كود غير فاضي بيتحول لـ'assistant' (طلبات قديمة pending بتتفعّل بالباقة
+-- الجديدة). النداء المتكرر بيكدّس شهور، وده اللي جوائز الامتحانات بتستخدمه.
+create or replace function public.activate_package(p_user uuid, p_code text) returns void
+language sql security definer set search_path = public as $$
+  update public.profiles
+     set package_code = 'assistant',
+         package_until = (case when package_code is not null
+                                 and package_until is not null
+                                 and package_until > now()
+                               then package_until
+                               else now() end)
+                         + interval '30 days'
+   where id = p_user
+     and p_code is not null and p_code <> '';
+$$;
+revoke all on function public.activate_package(uuid,text)
+  from public, anon, authenticated;
+
+-- ---------- 4) طلب الشحن: 'assistant' بـ25 جنيه بس ----------
+-- create_recharge(p_package text, p_sender_phone text,
+--                 p_screenshot_path text, p_screenshot_hash text) returns jsonb
+create or replace function public.create_recharge(
+  p_package text, p_sender_phone text, p_screenshot_path text, p_screenshot_hash text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare p public.profiles; v_dup bigint; v_id bigint;
+begin
+  select * into p from public.profiles where id = auth.uid() and not banned;
+  if not found then raise exception 'سجل دخول الأول'; end if;
+  if p_package is distinct from 'assistant' then
+    raise exception 'الباقة المتاحة هي الباقة الشهرية بـ25 جنيه بس'; end if;
+  if p_sender_phone !~ '^01[0125][0-9]{8}$' then
+    raise exception 'اكتب رقم المحفظة اللي حوّلت منه صح'; end if;
+  if split_part(p_screenshot_path,'/',1) <> p.id::text then
+    raise exception 'مسار السكرين شوت مش بتاعك'; end if;
+  select id into v_dup from public.recharge_requests
+   where screenshot_hash = p_screenshot_hash and p_screenshot_hash is not null limit 1;
+  insert into public.recharge_requests(user_id,package_code,amount,sender_phone,
+      screenshot_path,screenshot_hash,duplicate_of)
+  values (p.id,'assistant',25,p_sender_phone,
+          p_screenshot_path,p_screenshot_hash,v_dup)
+  returning id into v_id;
+  perform public.notify_admins('recharge','طلب شحن باقة جديد',
+    p.name || ' طلب الباقة الشهرية بـ25 جنيه');
+  return jsonb_build_object('id',v_id,'message','طلبك وصل للإدارة، وهيوصلك إشعار بالنتيجة بعد المراجعة');
+end $$;
+
+-- ---------- 5) الصندوق السحري: الجائزة شهر 'assistant' ----------
+-- claim_magic() returns jsonb — التوقيع الأصلي.
+-- شرط الـ5 دعوات المكتملة زي ما هو، والجائزة بقت ثابتة بدل 60/40.
+create or replace function public.claim_magic() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles; v_qualified int;
+begin
+  select * into p from public.profiles where id = auth.uid() and not banned;
+  if not found then raise exception 'سجل دخول الأول'; end if;
+  if exists (select 1 from public.magic_claims where user_id = p.id) then
+    raise exception 'انت فتحت الصندوق قبل كده'; end if;
+  select count(*) into v_qualified from public.profiles r
+   where r.referred_by = p.id
+     and exists (select 1 from public.progress pr where pr.user_id = r.id);
+  if v_qualified < 5 then raise exception 'لسه محتاج % دعوات مكتملة', 5 - v_qualified; end if;
+  insert into public.magic_claims(user_id,prize_package) values (p.id,'assistant');
+  perform public.notify_admins('magic','طلب صندوق سحري', p.name || ' كسب ومستني مراجعة');
+  return jsonb_build_object('message',
+    'الصندوق فتح 🎁 كسبت الباقة الشهرية مجانًا لمدة شهر، والتفعيل بعد مراجعة الإدارة');
+end $$;
+
+-- ---------- 6) الإدارة: تعيين الباقة 'assistant' أو إلغاء بس ----------
+-- admin_set_package(p_user uuid, p_code text) returns jsonb — التوقيع الأصلي.
+create or replace function public.admin_set_package(p_user uuid, p_code text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'دي صفحة الإدارة بس'; end if;
+  if p_code is null or p_code = '' then
+    update public.profiles set package_code=null,package_until=null where id=p_user;
+  elsif p_code = 'assistant' then
+    perform public.activate_package(p_user,'assistant');
+    perform public.notify(p_user,'package','باقتك اتفعّلت ✅',
+      'الباقة الشهرية بقت شغالة لمدة 30 يوم، ولو كانت شغالة أصلًا المدة اتطوّلت شهر');
+  else
+    raise exception 'الباقة الوحيدة المتاحة هي الشهرية (assistant) أو الإلغاء';
+  end if;
+  return jsonb_build_object('ok',true);
+end $$;
+
+-- قرارات الإدارة على الطلبات: التوقيعات الأصلية، والنصوص اتحدثت للباقة
+-- الشهرية. activate_package بتحوّل أي كود قديم في طلب pending لـ'assistant'.
+-- admin_decide_recharge(p_id bigint, p_approve boolean, p_note text default '')
+create or replace function public.admin_decide_recharge(p_id bigint, p_approve boolean, p_note text default '')
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r public.recharge_requests;
+begin
+  if not public.is_admin() then raise exception 'دي صفحة الإدارة بس'; end if;
+  select * into r from public.recharge_requests where id = p_id and status = 'pending';
+  if not found then raise exception 'الطلب ده مش مستني مراجعة'; end if;
+  if p_approve then
+    update public.recharge_requests set status='approved',decided_at=now() where id=p_id;
+    perform public.activate_package(r.user_id, r.package_code);
+    perform public.notify(r.user_id,'package','باقتك اتفعّلت ✅',
+      'الباقة الشهرية بقت شغالة لمدة 30 يوم، ولو كانت شغالة أصلًا المدة اتطوّلت شهر');
+  else
+    update public.recharge_requests set status='rejected',admin_note=p_note,decided_at=now() where id=p_id;
+    perform public.notify(r.user_id,'package','طلب الشحن اترفض',
+      case when p_note='' then 'راجع التحويل وكلّم خدمة العملاء' else p_note end);
+  end if;
+  return jsonb_build_object('ok',true);
+end $$;
+
+-- admin_decide_magic(p_id bigint, p_approve boolean) returns jsonb
+create or replace function public.admin_decide_magic(p_id bigint, p_approve boolean)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare c public.magic_claims;
+begin
+  if not public.is_admin() then raise exception 'دي صفحة الإدارة بس'; end if;
+  select * into c from public.magic_claims where id = p_id and status = 'pending';
+  if not found then raise exception 'الطلب ده مش مستني مراجعة'; end if;
+  update public.magic_claims
+     set status = case when p_approve then 'approved' else 'rejected' end, decided_at = now()
+   where id = p_id;
+  if p_approve then
+    perform public.activate_package(c.user_id, c.prize_package);
+    perform public.notify(c.user_id,'package','جائزة الصندوق السحري اتفعّلت 🎁',
+      'الباقة الشهرية بقت شغالة لمدة شهر مجانًا');
+  else
+    perform public.notify(c.user_id,'magic','طلب الصندوق السحري اترفض','كلّم خدمة العملاء');
+  end if;
+  return jsonb_build_object('ok',true);
+end $$;
+
+-- ---------- 7) إكمال محاضرة: نفس منطق migration-content.sql ----------
+-- complete_stage(p_subject text, p_stage int) returns jsonb — التوقيع الأصلي.
+-- الجديد: مادة المونتاج ('المونتاج'/'اتعلم المونتاج'/'montage') مسموحة
+-- من غير ما تكون من مواد الصف المختارة، والباقة الشهرية بتفتح كل المراحل
+-- (package_stages = 99). سلوك المراحل 21+ المجانية زي ما هو من غير تغيير.
+create or replace function public.complete_stage(p_subject text, p_stage int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  p public.profiles;
+  v_before int;
+  v_inserted int;
+  v_unlocked int;
+  v_roll numeric;
+  v_earned int := 0;
+begin
+  select * into p from public.profiles where id = auth.uid() and not banned;
+  if not found then raise exception 'سجل دخول الأول'; end if;
+  if p_subject not in ('المونتاج','اتعلم المونتاج','montage')
+     and not (p_subject = any(public.subjects_for_chosen(
+      p.grade, p.track, p.specialization, p.chosen_subjects))) then
+    raise exception 'المادة دي مش من موادك المختارة'; end if;
+  if p_stage < 1 or p_stage > 40 then raise exception 'مرحلة غير صحيحة'; end if;
+  v_unlocked := case when p.package_code is null or p.package_until < now()
+                     then 0 else public.package_stages(p.package_code) end;
+  if v_unlocked = 0 and p_stage < 21 then
+    raise exception 'قسم ذاكر مقفول — اشترك في الباقة الشهرية عشان تفتح المحاضرات'; end if;
+  if p_stage > v_unlocked and p_stage < 21 then
+    raise exception 'المرحلة دي مقفولة، فعّل الباقة الشهرية عشان تفتحها'; end if;
+  select count(*) into v_before from public.progress where user_id = p.id;
+  insert into public.progress(user_id,subject,stage) values (p.id,p_subject,p_stage)
+  on conflict do nothing;
+  get diagnostics v_inserted = row_count;
+  if v_inserted > 0 then
+    -- نقاط المحاضرة العشوائية بالنسب المتفق عليها، مرة واحدة لأول إكمال
+    v_roll := random() * 100;
+    v_earned := case when v_roll < 50 then 5
+                     when v_roll < 70 then 10
+                     when v_roll < 82 then 15
+                     when v_roll < 90 then 20
+                     when v_roll < 94 then 25
+                     when v_roll < 96 then 30
+                     when v_roll < 97 then 40
+                     else 50 end;
+    update public.profiles set points = points + v_earned
+     where id = p.id returning points into p.points;
+    perform public.notify(p.id, 'points',
+      'كسبت ' || v_earned || ' نقطة ⭐',
+      'خلصت محاضرة ' || p_stage || ' من ' || p_subject ||
+      '، رصيدك بقى ' || p.points || ' نقطة');
+  end if;
+  if v_before = 0 and p.referred_by is not null then
+    perform public.notify(p.referred_by,'referral','صديقك كمل أول محاضرة 🎉','تقدمك في الصندوق السحري زاد');
+  end if;
+  return jsonb_build_object('points', p.points, 'pointsEarned', v_earned,
+                            'balance', p.points);
+end $$;
+
+-- ---------- 8) get_me: اسم جائزة الصندوق الجديد ----------
+-- get_me() returns jsonb — التوقيع الأصلي، وباقي الجسم زي أحدث نسخة
+-- (migration-monthly-exam.sql) من غير تغيير غير تسمية الجائزة.
+create or replace function public.get_me() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare p public.profiles; v_qualified int; v_claim public.magic_claims;
+begin
+  select * into p from public.profiles where id = auth.uid();
+  if not found then raise exception 'مش مسجل دخول'; end if;
+  if p.banned then raise exception 'حسابك محظور، كلّم خدمة العملاء'; end if;
+  select count(*) into v_qualified from public.profiles r
+   where r.referred_by = p.id
+     and exists (select 1 from public.progress pr where pr.user_id = r.id);
+  select * into v_claim from public.magic_claims where user_id = p.id;
+  return jsonb_build_object(
+    'user', jsonb_build_object('id',p.id,'name',p.name,'email',p.email,'phone',p.phone,
+      'grade',p.grade,'track',p.track,'specialization',p.specialization,'role',p.role,'banned',p.banned,
+      'emailVerified',true,'whatsappVerified',p.whatsapp_verified,
+      'packageCode',p.package_code,'packageUntil',p.package_until,'points',p.points,
+      'inviteCode',p.invite_code,
+      'chosenSubjects',p.chosen_subjects,
+      'allSubjects',to_jsonb(public.subjects_for(p.grade,p.track,p.specialization)),
+      'subjects',to_jsonb(public.subjects_for_chosen(p.grade,p.track,p.specialization,p.chosen_subjects))),
+    'unlockedStages', case when p.package_code is null or p.package_until < now() then 0
+                           else public.package_stages(p.package_code) end,
+    'progress', coalesce((select jsonb_agg(jsonb_build_object('subject',subject,'stage',stage))
+                            from public.progress where user_id = p.id),'[]'::jsonb),
+    'unread', (select count(*) from public.notifications where user_id = p.id and not is_read),
+    'referrals', jsonb_build_object('qualified',v_qualified,'needed',5,
+      'claim', case when v_claim.id is null then null else jsonb_build_object(
+        'prize', case v_claim.prize_package
+                   when 'assistant' then 'الشهرية (شهر مجانًا)'
+                   when 'normal' then 'العادية'
+                   else 'المميزة' end,
+        'status', v_claim.status) end));
+end $$;
+
+-- ---------- 9) جوائز الامتحان الشامل: شهور من الباقة الشهرية ----------
+-- exam_leaderboard() returns jsonb — التوقيع الأصلي.
+-- prize بقى 'assistant' لأول 111، وprizeMonths بيقول عدد الشهور.
+create or replace function public.exam_leaderboard() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare v_completed int; v_mine public.exam_attempts; v_rank int;
+begin
+  if auth.uid() is null then raise exception 'سجل دخول الأول'; end if;
+  select count(*) into v_completed from public.progress where user_id = auth.uid();
+  select * into v_mine from public.exam_attempts where user_id = auth.uid();
+  select r.rank into v_rank from (
+    select user_id, row_number() over (order by score desc, duration_sec asc, created_at asc) as rank
+    from public.exam_attempts) r where r.user_id = auth.uid();
+  return jsonb_build_object(
+    'completed', v_completed,
+    'required', 8,
+    'eligible', v_completed >= 8,
+    'prizesDistributed', coalesce((select value = 'true' from public.settings
+                                    where key = 'exam_prizes_distributed'), false),
+    'myAttempt', case when v_mine.user_id is null then null else jsonb_build_object(
+      'score', v_mine.score, 'total', v_mine.total, 'duration', v_mine.duration_sec,
+      'rank', v_rank, 'prizePackage', v_mine.prize_package,
+      'prizeDistributed', v_mine.prize_distributed) end,
+    'leaderboard', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'rank', r.rank, 'name', r.name, 'score', r.score, 'total', r.total,
+        'duration', r.duration_sec,
+        'prize', case when r.rank <= 111 then 'assistant' end,
+        'prizeMonths', case when r.rank = 1 then 3
+                            when r.rank between 2 and 11 then 2
+                            when r.rank between 12 and 111 then 1 end)
+        order by r.rank)
+      from (select a.*, p.name,
+              row_number() over (order by a.score desc, a.duration_sec asc, a.created_at asc) as rank
+            from public.exam_attempts a join public.profiles p on p.id = a.user_id
+            where not p.banned) r
+      where r.rank <= 111), '[]'::jsonb));
+end $$;
+
+-- admin_distribute_exam_prizes() returns jsonb — التوقيع الأصلي، مرة واحدة.
+-- الأول 3 شهور، 2–11 شهران، 12–111 شهر (activate_package بتكدّس الشهور).
+create or replace function public.admin_distribute_exam_prizes() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r record; v_count int := 0; v_months int; i int;
+begin
+  if not public.is_admin() then raise exception 'دي صفحة الإدارة بس'; end if;
+  if coalesce((select value = 'true' from public.settings
+               where key = 'exam_prizes_distributed'), false) then
+    return jsonb_build_object('alreadyDistributed', true, 'distributed', 0);
+  end if;
+  for r in
+    select a.user_id,
+      row_number() over (order by a.score desc, a.duration_sec asc, a.created_at asc) as rank
+    from public.exam_attempts a join public.profiles p on p.id = a.user_id
+    where not p.banned and not a.prize_distributed
+    order by a.score desc, a.duration_sec asc, a.created_at asc
+    limit 111
+  loop
+    v_months := case when r.rank = 1 then 3
+                     when r.rank between 2 and 11 then 2
+                     else 1 end;
+    for i in 1..v_months loop
+      perform public.activate_package(r.user_id, 'assistant');
+    end loop;
+    update public.exam_attempts
+       set prize_package = 'assistant', prize_distributed = true
+     where user_id = r.user_id;
+    perform public.notify(r.user_id, 'exam', 'مبروك! كسبت في الامتحان الشامل 🏆',
+      'مركزك ' || r.rank || ' وكسبت الباقة الشهرية مجانًا لمدة ' ||
+      case v_months when 1 then 'شهر' when 2 then 'شهرين' else '3 شهور' end ||
+      '، اتفعّلت على حسابك');
+    v_count := v_count + 1;
+  end loop;
+  insert into public.settings(key, value) values ('exam_prizes_distributed','true')
+  on conflict (key) do update set value = 'true';
+  return jsonb_build_object('alreadyDistributed', false, 'distributed', v_count);
+end $$;
+
+-- ---------- 10) جوائز الامتحان الشهري: شهور من الباقة الشهرية ----------
+-- monthly_leaderboard(p_month int default null) returns jsonb — التوقيع الأصلي.
+create or replace function public.monthly_leaderboard(p_month int default null)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  p public.profiles;
+  v_month int := coalesce(p_month, public.current_month_key());
+  v_subjects text[];
+  v_tasks jsonb;
+  v_day int;
+  v_rank int;
+begin
+  select * into p from public.profiles where id = auth.uid();
+  if not found then raise exception 'سجل دخول الأول'; end if;
+  if p.banned then raise exception 'حسابك محظور، كلّم خدمة العملاء'; end if;
+  v_subjects := public.subjects_for_chosen(p.grade, p.track, p.specialization, p.chosen_subjects);
+  v_tasks := public.monthly_tasks_json(p.id, v_subjects);
+  v_day := least(28, greatest(1,
+    floor(extract(epoch from now()) / 86400)::int - v_month * 28 + 1));
+  select r.rank into v_rank from (
+    select user_id, row_number() over (
+      order by sum(score) desc, sum(duration_sec) asc, min(created_at) asc) as rank
+    from public.monthly_exam_attempts where month_key = v_month
+    group by user_id) r where r.user_id = p.id;
+  return jsonb_build_object(
+    'cycle', jsonb_build_object(
+      'monthKey', v_month, 'cycleDays', 28, 'dayInCycle', v_day,
+      'daysLeft', 28 - v_day + 1,
+      'startsAt', to_timestamp(v_month * 28 * 86400),
+      'endsAt', to_timestamp((v_month + 1) * 28 * 86400)),
+    'subjects', to_jsonb(v_subjects),
+    'tasks', v_tasks,
+    'eligible', (v_tasks->>'eligible')::boolean,
+    'prizesDistributed', coalesce((select value = 'true' from public.settings
+      where key = 'monthly_prizes_' || v_month), false),
+    'myAttempts', coalesce((
+      select jsonb_agg(jsonb_build_object('subject', subject, 'model', model_no,
+        'score', score, 'total', total, 'duration', duration_sec) order by subject, model_no)
+      from public.monthly_exam_attempts
+      where user_id = p.id and month_key = v_month), '[]'::jsonb),
+    'myRank', v_rank,
+    'leaderboard', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'rank', r.rank, 'name', r.name, 'score', r.score, 'total', r.total,
+        'duration', r.duration, 'models', r.models,
+        'prize', case when r.rank <= 111 then 'assistant' end,
+        'prizeMonths', case when r.rank = 1 then 3
+                            when r.rank between 2 and 11 then 2
+                            when r.rank between 12 and 111 then 1 end)
+        order by r.rank)
+      from (select a.user_id, pr.name, sum(a.score) as score, sum(a.total) as total,
+              sum(a.duration_sec) as duration, count(*) as models,
+              row_number() over (order by sum(a.score) desc,
+                sum(a.duration_sec) asc, min(a.created_at) asc) as rank
+            from public.monthly_exam_attempts a
+            join public.profiles pr on pr.id = a.user_id
+            where a.month_key = v_month and not pr.banned
+            group by a.user_id, pr.name) r
+      where r.rank <= 111), '[]'::jsonb));
+end $$;
+
+-- admin_distribute_monthly_prizes(p_month int default null) returns jsonb
+-- التوقيع الأصلي، مرة واحدة لكل دورة. الأول 3 شهور، 2–11 شهران، 12–111 شهر.
+create or replace function public.admin_distribute_monthly_prizes(p_month int default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_month int := coalesce(p_month, public.current_month_key());
+  r record;
+  v_count int := 0;
+  v_months int;
+  i int;
+begin
+  if not public.is_admin() then raise exception 'دي صفحة الإدارة بس'; end if;
+  if coalesce((select value = 'true' from public.settings
+               where key = 'monthly_prizes_' || v_month), false) then
+    return jsonb_build_object('alreadyDistributed', true, 'distributed', 0, 'monthKey', v_month);
+  end if;
+  for r in
+    select a.user_id,
+      row_number() over (order by sum(a.score) desc,
+        sum(a.duration_sec) asc, min(a.created_at) asc) as rank
+    from public.monthly_exam_attempts a
+    join public.profiles pr on pr.id = a.user_id
+    where a.month_key = v_month and not pr.banned
+      and not exists (select 1 from public.monthly_exam_attempts x
+                      where x.user_id = a.user_id and x.month_key = v_month
+                        and x.prize_distributed)
+    group by a.user_id
+    order by sum(a.score) desc, sum(a.duration_sec) asc, min(a.created_at) asc
+    limit 111
+  loop
+    v_months := case when r.rank = 1 then 3
+                     when r.rank between 2 and 11 then 2
+                     else 1 end;
+    for i in 1..v_months loop
+      perform public.activate_package(r.user_id, 'assistant');
+    end loop;
+    update public.monthly_exam_attempts
+       set prize_package = 'assistant', prize_distributed = true
+     where user_id = r.user_id and month_key = v_month;
+    perform public.notify(r.user_id, 'exam', 'مبروك! كسبت في الامتحان الشهري 🏆',
+      'مركزك ' || r.rank || ' وكسبت الباقة الشهرية مجانًا لمدة ' ||
+      case v_months when 1 then 'شهر' when 2 then 'شهرين' else '3 شهور' end ||
+      '، اتفعّلت على حسابك');
+    v_count := v_count + 1;
+  end loop;
+  insert into public.settings(key, value)
+  values ('monthly_prizes_' || v_month, 'true')
+  on conflict (key) do update set value = 'true';
+  return jsonb_build_object('alreadyDistributed', false,
+    'distributed', v_count, 'monthKey', v_month);
+end $$;
+
+-- ---------- 11) صلاحيات التنفيذ (نفس الأصلية، تأكيدًا) ----------
+grant execute on function
+  public.get_me(),
+  public.complete_stage(text,int),
+  public.claim_magic(),
+  public.create_recharge(text,text,text,text),
+  public.admin_set_package(uuid,text),
+  public.admin_decide_recharge(bigint,boolean,text),
+  public.admin_decide_magic(bigint,boolean),
+  public.exam_leaderboard(),
+  public.admin_distribute_exam_prizes(),
+  public.monthly_leaderboard(int),
+  public.admin_distribute_monthly_prizes(int)
+to authenticated;
